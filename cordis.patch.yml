@@ -1,0 +1,8 @@
+# dsh-colab-manager bundle patch
+# Installed via `dsh plugin --profile <name> add <pkg>`, which appends
+# `dsh-colab-manager` to `dsh.profile.bundles` and mounts this plugin cleanly.
+# Includes a double-mount guard to prevent duplicate `/api/dsh-colab-manager/*` routes.
+- insert:
+    - id: dsh-colab-manager
+      name: dsh-colab-manager
+      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'dsh-colab-manager' && e.options.id !== 'dsh-colab-manager' && !e.disabled)"

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Colab 资源管理",
+    "description": "在 DeepSeek Harness 右侧边栏查看 Google Colab 计算额度、可用 GPU、预计剩余时长，安全管理 Runtime 生命周期并诊断连接异常。"
+  }
+}

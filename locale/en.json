@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Colab Manager",
+    "description": "Manage Google Colab Compute Units, eligible GPUs, remaining runtime estimates, safe Runtime lifecycle operations, and connection diagnostics inside DeepSeek Harness."
+  }
+}

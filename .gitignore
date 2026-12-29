@@ -1,0 +1,10 @@
+node_modules/
+.build-tmp/
+dist/*.tgz
+*.log
+.DS_Store
+coverage/
+docs/acceptance/ACCEPTANCE_REPORT.md
+docs/acceptance/acceptance-result.json
+docs/acceptance/screenshots/*.png
+!docs/acceptance/screenshots/.gitkeep

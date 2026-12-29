@@ -1,0 +1,78 @@
+{
+  "name": "dsh-colab-manager",
+  "version": "0.1.0",
+  "description": "Production Google Colab GPU resource manager plugin for DeepSeek Harness: monitor Compute Units, inspect eligible GPUs, estimate remaining runtime, manage Runtime lifecycle safely, and diagnose Colab/model proxy failures.",
+  "icon": "./icon.svg",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": ">=0.2.2-rc.1"
+  },
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "icon.svg",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "lib/index.js",
+    "lib/index.d.ts",
+    "lib/client.js",
+    "scripts/colab_bridge.py",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ],
+      "platform": "web"
+    },
+    "compatibility": {
+      "dshReleases": {
+        "0.2.2-rc.1+": "compatible",
+        "0.4.0-rc.1+": "compatible"
+      }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "node scripts/check.mjs --typecheck",
+    "lint": "node scripts/check.mjs --lint",
+    "test": "node --test tests/*.test.mjs",
+    "test:unit": "node --test tests/unit-*.test.mjs",
+    "test:integration": "node --test tests/integration-*.test.mjs",
+    "audit:bundle": "node scripts/audit-bundle.mjs",
+    "pack:release": "node scripts/build.mjs && npm pack --pack-destination dist",
+    "verify": "node scripts/build.mjs && node scripts/check.mjs --all && node --test tests/*.test.mjs && node scripts/audit-bundle.mjs"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "plugin",
+    "google-colab",
+    "colab",
+    "gpu",
+    "compute-units",
+    "runtime-manager"
+  ]
+}
