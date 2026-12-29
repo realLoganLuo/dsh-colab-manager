@@ -4,13 +4,29 @@
  * - Terminate & Release (Dangerous operation confirmation showing GPU, ID, uptime, busy/external warnings)
  * - Switch GPU (Risk check for active task, optional previous runtime release, data loss & model reload)
  */
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { formatElapsedClock } from '../../shared/estimator.js'
 import type { AcceleratorResource, RuntimeSession } from '../../shared/types.js'
 import { AlertIcon } from '../icons.js'
 import type { LocaleKey } from '../locales.js'
 
 export type Translate = (key: LocaleKey, params?: Record<string, string | number>) => string
+
+function useBusySeconds(busy: boolean): number {
+  const [sec, setSec] = useState(0)
+  useEffect(() => {
+    if (!busy) {
+      setSec(0)
+      return
+    }
+    const start = Date.now()
+    const timer = setInterval(() => {
+      setSec(Math.max(1, Math.floor((Date.now() - start) / 1000)))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [busy])
+  return sec
+}
 
 export function CreateRuntimeModal(props: {
   readonly accelerator: AcceleratorResource
@@ -21,6 +37,7 @@ export function CreateRuntimeModal(props: {
   readonly onConfirm: (sessionName: string) => void
 }): ReactNode {
   const [sessionName, setSessionName] = useState('')
+  const elapsedSec = useBusySeconds(props.busy)
   const { accelerator, highMem, busy, t } = props
 
   return (
@@ -61,8 +78,15 @@ export function CreateRuntimeModal(props: {
             onChange={(e) => setSessionName(e.target.value)}
           />
         </div>
+        {busy && (
+          <div className="dcm-banner dcm-banner-info" data-testid="create-progress-banner">
+            <span>
+              正在向 Google Colab 申请 {accelerator.code}（已等待 {elapsedSec}s，通常需 10–35s；若目标卡容量紧张将自动返回结果，也可点击「取消」中止）
+            </span>
+          </div>
+        )}
         <div className="dcm-modal-footer">
-          <button type="button" className="dcm-btn" disabled={busy} onClick={props.onCancel}>
+          <button type="button" className="dcm-btn" onClick={props.onCancel}>
             {t('modal.cancel')}
           </button>
           <button
@@ -72,7 +96,7 @@ export function CreateRuntimeModal(props: {
             data-testid="confirm-create-runtime"
             onClick={() => props.onConfirm(sessionName.trim())}
           >
-            {busy ? t('gpu.working') : t('modal.create.confirm')}
+            {busy ? `${t('gpu.working')} (${elapsedSec}s)` : t('modal.create.confirm')}
           </button>
         </div>
       </div>
@@ -88,6 +112,7 @@ export function TerminateRuntimeModal(props: {
   readonly onConfirm: () => void
 }): ReactNode {
   const { runtime, busy, t } = props
+  const elapsedSec = useBusySeconds(busy)
   const uptimeSeconds = runtime.startedAt
     ? Math.max(0, Math.round((Date.now() - Date.parse(runtime.startedAt)) / 1000))
     : null
@@ -141,7 +166,7 @@ export function TerminateRuntimeModal(props: {
         </div>
 
         <div className="dcm-modal-footer">
-          <button type="button" className="dcm-btn" disabled={busy} onClick={props.onCancel}>
+          <button type="button" className="dcm-btn" onClick={props.onCancel}>
             {t('modal.cancel')}
           </button>
           <button
@@ -151,7 +176,7 @@ export function TerminateRuntimeModal(props: {
             data-testid="confirm-terminate-runtime"
             onClick={props.onConfirm}
           >
-            {busy ? t('gpu.working') : t('modal.terminate.confirm')}
+            {busy ? `${t('gpu.working')} (${elapsedSec}s)` : t('modal.terminate.confirm')}
           </button>
         </div>
       </div>
@@ -169,6 +194,7 @@ export function SwitchGpuModal(props: {
   readonly onConfirm: (releasePrevious: boolean) => void
 }): ReactNode {
   const { currentRuntime, targetAccelerator, busy, t } = props
+  const elapsedSec = useBusySeconds(busy)
   const [releaseOld, setReleaseOld] = useState(currentRuntime.origin === 'plugin_managed')
 
   return (
@@ -211,7 +237,7 @@ export function SwitchGpuModal(props: {
         </label>
 
         <div className="dcm-modal-footer">
-          <button type="button" className="dcm-btn" disabled={busy} onClick={props.onCancel}>
+          <button type="button" className="dcm-btn" onClick={props.onCancel}>
             {t('modal.cancel')}
           </button>
           <button
@@ -221,7 +247,7 @@ export function SwitchGpuModal(props: {
             data-testid="confirm-switch-gpu"
             onClick={() => props.onConfirm(releaseOld)}
           >
-            {busy ? t('gpu.working') : t('modal.switch.confirm')}
+            {busy ? `${t('gpu.working')} (${elapsedSec}s)` : t('modal.switch.confirm')}
           </button>
         </div>
       </div>

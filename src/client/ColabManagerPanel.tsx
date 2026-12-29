@@ -131,8 +131,10 @@ export function ColabManagerPanel(props: {
   const [mutationBusy, setMutationBusy] = useState(false)
   const [modal, setModal] = useState<ActiveModal>(null)
   const [banner, setBanner] = useState<{ kind: 'info' | 'success' | 'warn' | 'error'; text: string } | null>(null)
+  const [actionDiagnostic, setActionDiagnostic] = useState<DiagnosticError | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
+  const mutationAbortRef = useRef<AbortController | null>(null)
   const seqRef = useRef<Record<PanelTab, number>>({ overview: 0, sessions: 0, settings: 0 })
 
   const openUrl = useCallback(
@@ -250,18 +252,37 @@ export function ColabManagerPanel(props: {
     [activeTab, loadTab, props.summaryStore],
   )
 
-  const runMutation = async (fn: () => Promise<void>) => {
+  const runMutation = async (fn: (signal: AbortSignal) => Promise<void>) => {
     if (mutationBusy) return
+    const controller = new AbortController()
+    mutationAbortRef.current = controller
     setMutationBusy(true)
     setBanner(null)
+    setActionDiagnostic(null)
     try {
-      await fn()
+      await fn(controller.signal)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setBanner({ kind: 'error', text: msg })
+      if (controller.signal.aborted) {
+        setBanner({ kind: 'info', text: '已取消本次操作，正在同步云端最新会话状态…' })
+        void loadTab(activeTab, true)
+      } else if (err instanceof ColabClientError && err.diagnostic) {
+        setActionDiagnostic(err.diagnostic)
+      } else {
+        const msg = err instanceof Error ? err.message : String(err)
+        setBanner({ kind: 'error', text: msg })
+      }
+      setModal(null)
     } finally {
+      if (mutationAbortRef.current === controller) mutationAbortRef.current = null
       setMutationBusy(false)
     }
+  }
+
+  const cancelModal = () => {
+    if (mutationBusy && mutationAbortRef.current) {
+      mutationAbortRef.current.abort()
+    }
+    setModal(null)
   }
 
   const handleSampleMetrics = async (sessionName: string) => {
@@ -284,8 +305,8 @@ export function ColabManagerPanel(props: {
     })
 
   const handleSignOut = () =>
-    runMutation(async () => {
-      const res = await apiSignOut()
+    runMutation(async (signal) => {
+      const res = await apiSignOut(signal)
       applyActionOverview(res.overview, res.message)
     })
 
@@ -395,6 +416,17 @@ export function ColabManagerPanel(props: {
           </div>
         )}
 
+        {actionDiagnostic && (
+          <DiagnosticCard
+            error={actionDiagnostic}
+            t={t}
+            onRetry={() => {
+              setActionDiagnostic(null)
+              void loadTab(activeTab, true)
+            }}
+          />
+        )}
+
         {/* Tab 1: Overview & GPU List */}
         {activeTab === 'overview' && (
           overviewState.loading && !overviewState.data ? (
@@ -430,28 +462,28 @@ export function ColabManagerPanel(props: {
                 }
               }}
               onConnectExisting={(target) =>
-                void runMutation(async () => {
-                  const res = await apiConnectRuntime(target)
+                void runMutation(async (signal) => {
+                  const res = await apiConnectRuntime(target, signal)
                   applyActionOverview(res.overview, res.message, res.warning)
                 })
               }
               onDisconnect={() =>
-                void runMutation(async () => {
-                  const res = await apiDisconnectRuntime()
+                void runMutation(async (signal) => {
+                  const res = await apiDisconnectRuntime(signal)
                   applyActionOverview(res.overview, res.message, res.warning)
                 })
               }
               onReconnect={(target) =>
-                void runMutation(async () => {
-                  const res = await apiReconnectRuntime(target)
+                void runMutation(async (signal) => {
+                  const res = await apiReconnectRuntime(target, signal)
                   applyActionOverview(res.overview, res.message, res.warning)
                 })
               }
               onRequestTerminate={(runtime) => setModal({ kind: 'terminate', runtime })}
               onSampleMetrics={(sessionName) => void handleSampleMetrics(sessionName)}
               onRestartKernel={(sessionName) =>
-                void runMutation(async () => {
-                  const res = await apiRestartKernel(sessionName)
+                void runMutation(async (signal) => {
+                  const res = await apiRestartKernel(sessionName, signal)
                   applyActionOverview(res.overview, res.message)
                 })
               }
@@ -555,17 +587,17 @@ export function ColabManagerPanel(props: {
           highMem={modal.highMem}
           busy={mutationBusy}
           t={t}
-          onCancel={() => setModal(null)}
+          onCancel={cancelModal}
           onConfirm={(sessionName) => {
             const { accelerator, highMem } = modal
-            void runMutation(async () => {
+            void runMutation(async (signal) => {
               const res = await apiCreateRuntime({
                 accelerator: accelerator.code,
                 variant: accelerator.variant,
                 highMem,
                 sessionName: sessionName || undefined,
                 confirmedCost: true,
-              })
+              }, signal)
               setModal(null)
               applyActionOverview(res.overview, res.message, res.warning)
             })
@@ -578,11 +610,11 @@ export function ColabManagerPanel(props: {
           runtime={modal.runtime}
           busy={mutationBusy}
           t={t}
-          onCancel={() => setModal(null)}
+          onCancel={cancelModal}
           onConfirm={() => {
             const target = modal.runtime.name ?? modal.runtime.endpoint
-            void runMutation(async () => {
-              const res = await apiTerminateRuntime(target, true)
+            void runMutation(async (signal) => {
+              const res = await apiTerminateRuntime(target, true, signal)
               setModal(null)
               applyActionOverview(res.overview, res.message, res.warning)
             })
@@ -597,17 +629,17 @@ export function ColabManagerPanel(props: {
           highMem={modal.highMem}
           busy={mutationBusy}
           t={t}
-          onCancel={() => setModal(null)}
+          onCancel={cancelModal}
           onConfirm={(releasePrevious) => {
             const { current, accelerator, highMem } = modal
-            void runMutation(async () => {
+            void runMutation(async (signal) => {
               const res = await apiSwitchGpu({
                 targetAccelerator: accelerator.code,
                 variant: accelerator.variant,
                 highMem,
                 releasePreviousTarget: releasePrevious ? (current.name ?? current.endpoint) : null,
                 confirmedRisk: true,
-              })
+              }, signal)
               setModal(null)
               applyActionOverview(res.overview, res.message, res.warning)
             })

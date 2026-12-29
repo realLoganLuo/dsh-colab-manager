@@ -227,6 +227,30 @@ export function classifyColabError(
 
   // 10. HTTP 502 / 503 / 504 / 500
   if (status && status >= 500 && status <= 504) {
+    const isAssign503 = status === 503 && (
+      context.defaultLayer === 'runtime_allocation'
+      || /\/tun\/m\/assign|Failed to issue request POST.*assign/i.test(sanitized)
+    )
+    if (isAssign503) {
+      return build({
+        code: 'GPU_ALLOCATION_SERVICE_UNAVAILABLE',
+        layer: 'runtime_allocation',
+        severity: 'warning',
+        title: 'Google Colab 暂时无法分配该 GPU 规格 (HTTP 503)',
+        message: 'Google Colab 分配接口返回 503 Service Unavailable：所选 GPU 型号或高内存规格当前容量紧张或后端瞬时不可用。',
+        causes: [
+          '目标高端 GPU（如 A100 / H100 / G4）或勾选的高内存（High-RAM）规格当前区域暂无可用库存',
+          'Google Colab 分配服务短时过载返回 503',
+        ],
+        suggestions: [
+          '尝试取消勾选「高内存」后重新申请标准规格',
+          '或先改选 L4 / T4 等库存更充裕的 GPU，稍后再尝试 A100 / H100',
+          '点击「刷新」确认云端无残留实例后再手动重试',
+        ],
+        retryable: true,
+        httpStatus: 503,
+      })
+    }
     return build({
       code: `HTTP_${status}`,
       layer: status === 502 ? 'model_inference' : (context.defaultLayer ?? 'gpu_runtime'),

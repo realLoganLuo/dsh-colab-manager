@@ -245,7 +245,7 @@ export class ColabCliProvider implements ColabProvider {
     this.colabPython = resolveColabPython(this.colabBin, options.colabPython)
     this.bridgeScriptPath = options.bridgeScriptPath ?? defaultBridgeScriptPath()
     this.commandTimeoutMs = options.commandTimeoutMs ?? 30_000
-    this.createTimeoutMs = options.createTimeoutMs ?? 150_000
+    this.createTimeoutMs = options.createTimeoutMs ?? 55_000
   }
 
   getCapabilities(): ProviderCapabilities {
@@ -319,6 +319,7 @@ export class ColabCliProvider implements ColabProvider {
     args: string[],
     timeoutMs: number,
     signal?: AbortSignal,
+    extraEnv: Record<string, string> = {},
   ): Promise<{ code: number; stdout: string; stderr: string }> {
     if (this.disposed) {
       return Promise.reject(new Error('Provider disposed'))
@@ -331,6 +332,7 @@ export class ColabCliProvider implements ColabProvider {
           ...process.env,
           PYTHONUNBUFFERED: '1',
           NO_COLOR: '1',
+          ...extraEnv,
         },
       })
       this.children.add(child)
@@ -504,7 +506,19 @@ export class ColabCliProvider implements ColabProvider {
     if (req.highMem) {
       args.push('--high-mem')
     }
-    const res = await this.runProcess(this.colabBin, args, this.createTimeoutMs, options.signal)
+    // Disable google-colab-cli's internal 3-retry exponential backoff (10s+20s+40s) so 503/capacity
+    // failures fail fast in ~30-45s instead of hanging for 3+ minutes, honoring our no-auto-retry
+    // policy on paid runtime creation.
+    const res = await this.runProcess(
+      this.colabBin,
+      args,
+      this.createTimeoutMs,
+      options.signal,
+      {
+        COLAB_CLI_ASSIGN_RETRIES: '0',
+        COLAB_CLI_REQUEST_TIMEOUT: '45',
+      },
+    )
     if (res.code !== 0) {
       throw new Error(redactSensitiveText(res.stderr || res.stdout) || `colab new 退出码 ${res.code}`)
     }

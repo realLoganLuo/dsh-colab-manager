@@ -185,6 +185,14 @@ test('Error classifier covers all required Colab, proxy, HTTP, timeout, and auth
 
   const cliMissing = classifyColabError('ENOENT: 无法启动 colab')
   assert.equal(cliMissing.code, 'COLAB_CLI_NOT_FOUND')
+
+  const assign503 = classifyColabError(
+    'Failed to issue request POST https://colab.research.google.com/tun/m/assign?accelerator=A100&shape=hm: Service Unavailable (HTTP 503)',
+    { defaultLayer: 'runtime_allocation' },
+  )
+  assert.equal(assign503.code, 'GPU_ALLOCATION_SERVICE_UNAVAILABLE')
+  assert.equal(assign503.layer, 'runtime_allocation')
+  assert.equal(assign503.httpStatus, 503)
 })
 
 test('Safe retry policy respects idempotency, exponential backoff, Retry-After, and AbortSignal', async () => {
