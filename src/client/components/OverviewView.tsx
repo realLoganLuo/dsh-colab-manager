@@ -150,13 +150,13 @@ export function OverviewView(props: {
         className={`dcm-gpu-row ${accel.connectedByPlugin ? 'dcm-gpu-row-connected' : ''}`}
         data-testid={`gpu-row-${accel.code}`}
       >
-        <div className="dcm-row">
-          <div className="dcm-row-tight">
+        <div className="dcm-gpu-head">
+          <div className="dcm-gpu-head-left">
             <span className="dcm-gpu-code">{accel.code}</span>
             <span className="dcm-gpu-name">{accel.displayName}</span>
             {accel.architecture && <span className="dcm-tag">{accel.architecture}</span>}
           </div>
-          <span className={gpuStateTagClass(accel.availabilityState)}>{t(stateKey)}</span>
+          <span className={`${gpuStateTagClass(accel.availabilityState)} dcm-gpu-head-badge`}>{t(stateKey)}</span>
         </div>
 
         <div className="dcm-gpu-meta">

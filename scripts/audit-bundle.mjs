@@ -74,6 +74,11 @@ for (const m of clientCode.matchAll(/\brequire\((["'`])([^"'`]+)\1\)/g)) {
   }
 }
 
+// Verify primary button pairs DSH primary fill with DSH primary foreground (prevents white-on-white in Dark Mode)
+if (clientCode.includes('--dsw-alias-button-primary-fill') && !clientCode.includes('--dsw-alias-label-primary-foreground')) {
+  failures.push('lib/client.js: primary button must use --dsw-alias-label-primary-foreground for Dark/Light contrast')
+}
+
 // Verify production build does NOT enable mock mode by default
 const hostCode = readFileSync(path.join(root, 'lib/index.js'), 'utf8')
 if (/allowMockMode\s*=\s*true/.test(hostCode)) {

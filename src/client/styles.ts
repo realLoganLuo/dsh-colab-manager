@@ -378,6 +378,24 @@ export const PANEL_CSS = `
 .dcm-gpu-row-connected {
   border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 42%, transparent);
 }
+.dcm-gpu-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.dcm-gpu-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dcm-gpu-head-badge {
+  flex: none;
+}
 .dcm-gpu-code {
   font-size: 14px;
   font-weight: 650;
@@ -418,8 +436,8 @@ export const PANEL_CSS = `
   color: var(--dsw-alias-state-error-primary, #f87171);
 }
 .dcm-tag-info {
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 16%, transparent);
-  color: var(--dsw-alias-brand-text, #8da2fb);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 12%, transparent);
+  color: var(--dsw-alias-state-business-primary, #6b8afd);
 }
 
 .dcm-btn {
@@ -453,7 +471,8 @@ export const PANEL_CSS = `
 .dcm-btn-primary {
   background: var(--dsw-alias-button-primary-fill, #4d6bfe);
   border-color: transparent;
-  color: var(--dsw-alias-label-on-color, #ffffff);
+  color: var(--dsw-alias-label-primary-foreground, #111318);
+  font-weight: 550;
 }
 .dcm-btn-primary:hover:not(:disabled) {
   background: var(--dsw-alias-button-primary-hover, #3b58e8);
