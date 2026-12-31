@@ -6,34 +6,34 @@ Never written code before? No problem. You can **let an AI assistant install it 
 
 ---
 
-## Fastest Way — No Coding Needed: Paste This Prompt Into Any AI Assistant
+## Fastest Way — One-Sentence AI Install Prompt
 
-Copy everything inside the box below and paste it into **DeepSeek Harness**, **Antigravity**, **Claude Code**, **Codex**, **Cursor**, or **ChatGPT** (with terminal access):
+Copy this single sentence into **DeepSeek Harness**, **Antigravity**, **Claude Code**, **Codex**, **Cursor**, or **ChatGPT**:
 
 ```text
-Please help me install (or upgrade) the DeepSeek Harness plugin "dsh-colab-manager" from GitHub Releases on my computer. I am a complete beginner, so explain each step simply and only ask me when I need to sign in or restart an app.
-
-Do these steps one by one:
-1. Detect my operating system (macOS, Windows, or Linux).
-2. Check if Python 3.12+ and Google's official `google-colab-cli` (`colab` command) are installed.
-   - On macOS or Linux: if missing, install it with `uv tool install google-colab-cli` (or `pip install google-colab-cli`).
-   - On native Windows: note that official `google-colab-cli` targets Linux/macOS (not native Windows). Ask me if I want to use WSL2 (Ubuntu) for live Colab controls, or skip the CLI and use the plugin's Offline / Manual Estimator mode.
-3. If `colab` is available, run `colab sessions` (or guide me to run it) and pause so I can finish signing into my own Google account in the web browser.
-4. Download the latest release tarball (`dsh-colab-manager-*.tgz`, currently `dsh-colab-manager-0.2.0.tgz`) from:
-   https://github.com/realLoganLuo/dsh-colab-manager/releases/latest
-5. Find the `dsh` CLI binary bundled with DeepSeek Harness (never modify files inside the app installation folder):
-   - macOS: `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` (or `~/Applications/...`, or `which dsh`)
-   - Windows: `%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd` (use `dsh.cmd`, NOT `DeepSeek Harness.exe`; fallback: `where.exe dsh` or search `$env:LOCALAPPDATA\Programs` and `$env:ProgramFiles` for `dsh.cmd`)
-   - Linux: `which dsh` first (prefer the app's "Manage dsh Command…" menu for AppImage); for `.deb`/`.rpm`/AUR also check `/opt/DeepSeek Harness/resources/runtime/cli/bin/dsh` or search `/opt`, `/usr/lib`, `/usr/local`, `$HOME` for executable `dsh`.
-6. If `dsh-colab-manager` is already installed, remove the old version first to avoid stale cache:
-   `dsh plugin --profile desktop remove dsh-colab-manager`
-   Then install the downloaded `.tgz`:
-   `dsh plugin --profile desktop add <path-to-downloaded-tgz>`
-7. Verify that `~/.dsh/profiles/desktop/package.json` (on Windows: `%USERPROFILE%\.dsh\profiles\desktop\package.json`) lists `"dsh-colab-manager"` under both `dependencies` and `dsh.profile.bundles`.
-8. Tell me to completely quit and restart DeepSeek Harness, and show me where to find "Colab Manager" (right sidebar Start view, directly below Browser).
+Read https://github.com/realLoganLuo/dsh-colab-manager/blob/main/docs/INSTALLATION.md and install (or upgrade) the latest dsh-colab-manager plugin into DeepSeek Harness on my computer. I am a beginner—only pause when I need to sign in to Google in the browser or restart the app.
 ```
 
-> **Using ChatGPT without local terminal access?** It will walk you through each exact command to copy and paste on your own computer.
+> **Using ChatGPT without terminal access?** It will guide you step-by-step with copy-paste commands for your OS.
+
+### Execution Checklist for AI Assistants
+
+When a user sends the prompt above, follow these steps in order (never modify files inside the DeepSeek Harness app directory):
+
+1. **Detect OS** (`macOS`, `Windows`, or `Linux`).
+2. **Check Python `>= 3.12` and `google-colab-cli` (`colab`)**:
+   - **macOS / Linux:** if missing, install via `uv tool install google-colab-cli` (or `pip install google-colab-cli`).
+   - **Native Windows:** inform the user that official `google-colab-cli` targets **Linux and macOS** (not native Windows). Ask whether they want **WSL2 (Ubuntu)** for live controls/waitlist, or prefer to skip the CLI and use **Offline / Manual Estimator** mode.
+3. **Authenticate once:** if `colab` is installed, run `colab sessions` (or instruct the user) and pause until they finish Google OAuth2 sign-in in their browser.
+4. **Download latest tarball** (`dsh-colab-manager-*.tgz`, currently `0.2.0`) from `https://github.com/realLoganLuo/dsh-colab-manager/releases/latest` (do **not** unzip).
+5. **Locate bundled `dsh` CLI**:
+   - **macOS:** `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` (fallback: `~/Applications/...`, or `which dsh`).
+   - **Windows:** `%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd` (use `dsh.cmd`, **not** `DeepSeek Harness.exe`; fallback: `where.exe dsh` or search `$env:LOCALAPPDATA\Programs` & `$env:ProgramFiles` for `dsh.cmd`).
+   - **Linux:** `which dsh` first (AppImage users: click *Manage dsh Command…* in the app menu); for `.deb`/`.rpm`/AUR also check `/opt/DeepSeek Harness/resources/runtime/cli/bin/dsh` or search `/opt`, `/usr/lib`, `/usr/local`, `$HOME` for executable `dsh`.
+6. **Install cleanly (remove first when upgrading to bypass pnpm cache):**
+   - `dsh plugin --profile desktop remove dsh-colab-manager` (if already installed)
+   - `dsh plugin --profile desktop add <path-to-downloaded-tgz>`
+7. **Verify & restart:** confirm `"dsh-colab-manager"` appears under both `dependencies` and `dsh.profile.bundles` in `~/.dsh/profiles/desktop/package.json` (Windows: `%USERPROFILE%\.dsh\profiles\desktop\package.json`), then tell the user to **completely quit and restart DeepSeek Harness** and open **Colab Manager** in the right sidebar **Start** view (below **Browser**).
 
 ---
 

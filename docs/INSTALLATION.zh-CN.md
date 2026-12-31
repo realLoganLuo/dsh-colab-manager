@@ -6,34 +6,34 @@
 
 ---
 
-## 最省事方式：不懂代码？复制这段提示词发给任意 AI 帮你自动安装
+## 最省事方式：一句话让任意 AI 帮你装好
 
-把下面方框里的全部文字复制，直接发给 **DeepSeek Harness**、**Antigravity**、**Claude Code**、**Codex**、**Cursor** 或 **ChatGPT**：
+把下面这一句话复制发给 **DeepSeek Harness**、**Antigravity**、**Claude Code**、**Codex**、**Cursor** 或 **ChatGPT**：
 
 ```text
-请帮我在当前电脑上安装（或升级）DeepSeek Harness 插件 dsh-colab-manager（来自 GitHub Releases）。我是零基础小白，请用通俗的话一步步操作，只有在需要我浏览器登录 Google 或重启软件时再叫我。
-
-请按顺序完成以下步骤：
-1. 自动判断我当前的操作系统（macOS、Windows 或 Linux）。
-2. 检查我是否安装了 Python 3.12+ 和 Google 官方命令行工具 `google-colab-cli`（即 `colab` 命令）：
-   - macOS / Linux：如果没装，请帮我用 `uv tool install google-colab-cli`（或 `pip install google-colab-cli`）安装。
-   - 原生 Windows：请如实提醒我官方 `google-colab-cli` 主要支持 Linux 和 macOS（暂不正式支持原生 Windows），问我想用 WSL2（Ubuntu）来启用实时额度/预约候补，还是直接跳过 CLI 使用插件的「离线手动估算模式」。
-3. 如果 `colab` 可用，运行 `colab sessions`（或提示我运行）并暂停，等我在浏览器里登录自己的 Google 账号。
-4. 从官方 Releases 页面下载最新的 `dsh-colab-manager-*.tgz`（当前最新为 `dsh-colab-manager-0.2.0.tgz`）：
-   https://github.com/realLoganLuo/dsh-colab-manager/releases/latest
-5. 找到 DeepSeek Harness 桌面版自带的 `dsh` 命令行工具（绝不要修改软件安装目录里的任何文件）：
-   - macOS：`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`（或 `~/Applications/...`，或 `which dsh`）
-   - Windows：`%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd`（一定要用 `dsh.cmd`，不要用 `DeepSeek Harness.exe`；找不到就运行 `where.exe dsh` 或在 `$env:LOCALAPPDATA\Programs` 与 `$env:ProgramFiles` 下搜索 `dsh.cmd`）
-   - Linux：优先执行 `which dsh`（AppImage 用户可在软件菜单里点「管理 dsh 命令… / Manage dsh Command…」）；如果是 `.deb`/`.rpm`/AUR 安装，再检查 `/opt/DeepSeek Harness/resources/runtime/cli/bin/dsh` 或在 `/opt`、`/usr/lib`、`/usr/local`、`$HOME` 下搜索可执行的 `dsh`。
-6. 如果已经装过旧版 `dsh-colab-manager`，先卸载以防 pnpm 缓存旧包：
-   `dsh plugin --profile desktop remove dsh-colab-manager`
-   然后再安装刚下载的 `.tgz`：
-   `dsh plugin --profile desktop add <刚才下载的 tgz 完整路径>`
-7. 检查 `~/.dsh/profiles/desktop/package.json`（Windows 为 `%USERPROFILE%\.dsh\profiles\desktop\package.json`）里的 `dependencies` 和 `dsh.profile.bundles` 是否都已包含 `"dsh-colab-manager"`。
-8. 提醒我彻底退出并重新打开 DeepSeek Harness，并告诉我怎么在右侧边栏「开始」视图（浏览器正下方）找到「Colab 资源管理」。
+请阅读 https://github.com/realLoganLuo/dsh-colab-manager/blob/main/docs/INSTALLATION.zh-CN.md ，按步骤帮我把最新版的 dsh-colab-manager 安装（或升级）到 DeepSeek Harness；我是小白，只在需要我浏览器登录 Google 或重启软件时再叫我。
 ```
 
-> **如果发给无法直接操作电脑终端的网页版 ChatGPT：** 它会按你的系统逐条给出可直接复制粘贴的命令，跟着敲就行。
+> **网页版 ChatGPT 用户：** 它会按你的系统逐条给出可直接复制粘贴的命令，照着执行即可。
+
+### AI 助手执行清单
+
+收到上述指令的 AI 请严格按以下顺序执行（**绝不要修改 DeepSeek Harness 安装目录内的任何文件**）：
+
+1. **判断系统**（`macOS`、`Windows` 或 `Linux`）。
+2. **检查 Python `>= 3.12` 与官方 `google-colab-cli`（`colab` 命令）**：
+   - **macOS / Linux：** 缺失则执行 `uv tool install google-colab-cli`（或 `pip install google-colab-cli`）。
+   - **原生 Windows：** 如实提醒官方 `google-colab-cli` 暂不正式支持原生 Windows，询问用户是否使用 **WSL2（Ubuntu）** 启用实时额度与预约候补，或跳过 CLI 使用「**离线手动估算模式**」。
+3. **浏览器授权：** 若 `colab` 可用，执行 `colab sessions`（或引导用户运行），暂停等待用户在浏览器登录自己的 Google 账号。
+4. **下载最新安装包**（`dsh-colab-manager-*.tgz`，当前最新 `0.2.0`）：从 `https://github.com/realLoganLuo/dsh-colab-manager/releases/latest` 下载（**不要解压**）。
+5. **定位内置 `dsh` CLI**：
+   - **macOS：** `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`（备选 `~/Applications/...` 或 `which dsh`）。
+   - **Windows：** `%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd`（一定要用 `dsh.cmd`，**不要用** `DeepSeek Harness.exe`；找不到就 `where.exe dsh` 或搜索 `$env:LOCALAPPDATA\Programs`、` $env:ProgramFiles` 下的 `dsh.cmd`）。
+   - **Linux：** 优先 `which dsh`（AppImage 用户可在软件菜单点 *Manage dsh Command…*）；`.deb`/`.rpm`/AUR 安装检查 `/opt/DeepSeek Harness/resources/runtime/cli/bin/dsh` 或在 `/opt`、`/usr/lib`、`/usr/local`、`$HOME` 搜索可执行 `dsh`。
+6. **卸载旧版后安装（避免 pnpm 缓存旧包）：**
+   - 若已安装，先运行 `dsh plugin --profile desktop remove dsh-colab-manager`
+   - 再运行 `dsh plugin --profile desktop add <下载的 tgz 完整路径>`
+7. **校验并重启：** 确认 `~/.dsh/profiles/desktop/package.json`（Windows 为 `%USERPROFILE%\.dsh\profiles\desktop\package.json`）的 `dependencies` 与 `dsh.profile.bundles` 均包含 `"dsh-colab-manager"`，提醒用户**彻底退出并重启 DeepSeek Harness**，在右侧边栏「开始」视图（浏览器正下方）点击 **Colab 资源管理**。
 
 ---
 
