@@ -5,7 +5,7 @@
  * - Active Runtime & Read-Only GPU Monitoring panel (VRAM / GPU util / Temp / CPU / RAM / Disk / Uptime)
  * - Eligible GPU / TPU / CPU Resource list with Connect / Create / Switch actions
  */
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   estimateRemainingHours,
   formatElapsedClock,
@@ -19,6 +19,8 @@ import type {
   GpuProbeRecord,
   OverviewResponse,
   RuntimeSession,
+  StartWaitlistInput,
+  WaitlistStatus,
 } from '../../shared/types.js'
 import { formatOwnNumber, formatOwnText, MISSING_FIELD_LABEL, readOwnField } from '../field-display.js'
 import { ExternalLinkIcon, RefreshIcon } from '../icons.js'
@@ -75,6 +77,39 @@ function probeTagClass(status: GpuProbeRecord['status']): string {
   return 'dcm-tag dcm-tag-danger'
 }
 
+const WAITLIST_TARGET_OPTIONS: ReadonlyArray<{ readonly key: string; readonly labelKey: LocaleKey }> = [
+  { key: 'G4', labelKey: 'waitlist.targetG4' },
+  { key: 'A100:hm', labelKey: 'waitlist.targetA100Hm' },
+  { key: 'A100', labelKey: 'waitlist.targetA100Std' },
+  { key: 'H100', labelKey: 'waitlist.targetH100' },
+  { key: 'L4', labelKey: 'waitlist.targetL4' },
+  { key: 'T4', labelKey: 'waitlist.targetT4' },
+]
+
+function waitlistStatusTagClass(status: WaitlistStatus): string {
+  switch (status) {
+    case 'claimed':
+    case 'acknowledged':
+      return 'dcm-tag dcm-tag-success'
+    case 'waiting':
+    case 'probing':
+      return 'dcm-tag dcm-tag-info'
+    case 'auto_released':
+      return 'dcm-tag dcm-tag-warn'
+    case 'error':
+      return 'dcm-tag dcm-tag-danger'
+    default:
+      return 'dcm-tag'
+  }
+}
+
+function formatCountdownClock(remainingSeconds: number): string {
+  const safe = Math.max(0, Math.ceil(remainingSeconds))
+  const mins = Math.floor(safe / 60)
+  const secs = safe % 60
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+}
+
 export function OverviewView(props: {
   readonly data: OverviewResponse
   readonly localeCode: 'zh-CN' | 'en-US'
@@ -97,9 +132,35 @@ export function OverviewView(props: {
   readonly onRestartKernel: (sessionName: string) => void
   readonly onProbeAvailability: (targets?: readonly string[]) => void
   readonly onStopProbe: () => void
+  readonly onStartWaitlist: (input: StartWaitlistInput) => void
+  readonly onStopWaitlist: () => void
+  readonly onAcknowledgeWaitlist: () => void
+  readonly onReleaseWaitlist: () => void
 }): ReactNode {
   const { data, localeCode, metrics, metricsLoading, busy, t } = props
   const [highMemByGpu, setHighMemByGpu] = useState<Record<string, boolean>>({})
+  const waitlist = data.waitlist
+  const [selectedTargets, setSelectedTargets] = useState<string[]>(() =>
+    waitlist.targets.length > 0 ? [...waitlist.targets] : ['G4', 'A100:hm', 'A100'],
+  )
+  const [intervalMinutes, setIntervalMinutes] = useState<number>(waitlist.intervalMinutes || 5)
+  const [autoReleaseMinutes, setAutoReleaseMinutes] = useState<number>(waitlist.autoReleaseMinutes || 20)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (waitlist.status !== 'claimed' || !waitlist.autoReleaseAt) return
+    setNowMs(Date.now())
+    const timer = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [waitlist.status, waitlist.autoReleaseAt])
+
+  const waitlistActive = waitlist.status === 'waiting' || waitlist.status === 'probing'
+  const waitlistClaimed = waitlist.status === 'claimed'
+  const toggleWaitlistTarget = (key: string) => {
+    setSelectedTargets((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+    )
+  }
 
   const { account, quota, activeRuntime, runtimes, accelerators } = data
   const balanceLookup = readOwnField<number | null>(quota, 'currentBalance')
@@ -305,6 +366,31 @@ export function OverviewView(props: {
               onClick={() => props.onProbeAvailability([probeTargetKey])}
             >
               {t('gpu.probeSingle')}
+            </button>
+          )}
+          {accel.variant === 'GPU' && (
+            <button
+              type="button"
+              className="dcm-btn dcm-btn-ghost"
+              disabled={
+                busy
+                || account.authState !== 'AUTHENTICATED'
+                || data.capabilities.createRuntime.level === 'unsupported'
+                || !accel.eligible
+                || waitlistActive
+                || waitlistClaimed
+              }
+              data-testid={`waitlist-gpu-${accel.code}`}
+              onClick={() => {
+                setSelectedTargets([probeTargetKey])
+                props.onStartWaitlist({
+                  targets: [probeTargetKey],
+                  intervalMinutes,
+                  autoReleaseMinutes,
+                })
+              }}
+            >
+              {t('gpu.waitlistBtn')}
             </button>
           )}
         </div>
@@ -658,7 +744,216 @@ export function OverviewView(props: {
         )}
       </div>
 
-      {/* Section 4: GPU Resources */}
+      {/* Section 4: GPU Waitlist (Auto-Claim) */}
+      <div className="dcm-section">
+        <div className="dcm-section-head">
+          <span className="dcm-section-title">{t('waitlist.sectionTitle')}</span>
+          <span className={waitlistStatusTagClass(waitlist.status)} data-testid="waitlist-status-badge">
+            {t(`waitlist.status.${waitlist.status}` as LocaleKey)}
+          </span>
+        </div>
+
+        <div className="dcm-surface" data-testid="waitlist-card">
+          <p className="dcm-hint">{t('waitlist.description')}</p>
+
+          <div className="dcm-field">
+            <span className="dcm-field-label">{t('waitlist.targetLabel')}</span>
+            <div className="dcm-chip-group">
+              {WAITLIST_TARGET_OPTIONS.map((opt) => {
+                const selected = selectedTargets.includes(opt.key)
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={busy || waitlistActive || waitlistClaimed}
+                    className={`dcm-chip ${selected ? 'dcm-chip-selected' : ''}`}
+                    data-testid={`waitlist-target-${opt.key}`}
+                    onClick={() => toggleWaitlistTarget(opt.key)}
+                  >
+                    {t(opt.labelKey)}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="dcm-metric-grid">
+            <div className="dcm-field">
+              <label className="dcm-field-label" htmlFor="dcm-waitlist-interval">
+                {t('waitlist.intervalLabel')}
+              </label>
+              <select
+                id="dcm-waitlist-interval"
+                className="dcm-select"
+                disabled={busy || waitlistActive || waitlistClaimed}
+                data-testid="waitlist-interval-select"
+                value={String(intervalMinutes)}
+                onChange={(e) => setIntervalMinutes(Number(e.target.value))}
+              >
+                <option value="5">{t('waitlist.minutes', { min: 5 })}</option>
+                <option value="10">{t('waitlist.minutes', { min: 10 })}</option>
+                <option value="15">{t('waitlist.minutes', { min: 15 })}</option>
+              </select>
+            </div>
+
+            <div className="dcm-field">
+              <label className="dcm-field-label" htmlFor="dcm-waitlist-autorelease">
+                {t('waitlist.autoReleaseLabel')}
+              </label>
+              <select
+                id="dcm-waitlist-autorelease"
+                className="dcm-select"
+                disabled={busy || waitlistActive || waitlistClaimed}
+                data-testid="waitlist-autorelease-select"
+                value={String(autoReleaseMinutes)}
+                onChange={(e) => setAutoReleaseMinutes(Number(e.target.value))}
+              >
+                <option value="10">{t('waitlist.minutes', { min: 10 })}</option>
+                <option value="15">{t('waitlist.minutes', { min: 15 })}</option>
+                <option value="20">{t('waitlist.minutes', { min: 20 })}</option>
+                <option value="30">{t('waitlist.minutes', { min: 30 })}</option>
+              </select>
+            </div>
+          </div>
+
+          <p className="dcm-hint">{t('waitlist.billingNotice')}</p>
+
+          {waitlistClaimed && (() => {
+            const deadlineMs = waitlist.autoReleaseAt ? Date.parse(waitlist.autoReleaseAt) : Number.NaN
+            const totalSeconds = Math.max(1, waitlist.autoReleaseMinutes * 60)
+            const remainingSeconds = Number.isFinite(deadlineMs)
+              ? Math.max(0, (deadlineMs - nowMs) / 1000)
+              : totalSeconds
+            const progressPercent = Math.max(0, Math.min(100, (remainingSeconds / totalSeconds) * 100))
+            const countdown = formatCountdownClock(remainingSeconds)
+            return (
+              <div className="dcm-waitlist-claimed" data-testid="waitlist-inline-claimed">
+                <div className="dcm-row">
+                  <strong className="dcm-countdown-text">
+                    {t('waitlist.claimedMeta', {
+                      gpu: waitlist.claimedTarget ?? 'GPU',
+                      session: waitlist.claimedSessionName ?? '-',
+                    })}
+                  </strong>
+                  <span className="dcm-tag dcm-tag-success dcm-countdown-text">{countdown}</span>
+                </div>
+                <div className="dcm-hint" style={{ color: 'var(--dsw-alias-label-primary, #eceef2)' }}>
+                  {t('waitlist.claimedHeadline', { countdown })}
+                </div>
+                <div className="dcm-progress-track">
+                  <div
+                    className={`dcm-progress-fill ${progressPercent < 20 ? 'dcm-progress-fill-warn' : 'dcm-progress-fill-success'}`}
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
+                <div className="dcm-row-tight">
+                  <button
+                    type="button"
+                    className="dcm-btn dcm-btn-primary"
+                    disabled={busy}
+                    data-testid="waitlist-inline-use-btn"
+                    onClick={props.onAcknowledgeWaitlist}
+                  >
+                    {t('waitlist.useNowBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    className="dcm-btn dcm-btn-danger"
+                    disabled={busy}
+                    data-testid="waitlist-inline-release-btn"
+                    onClick={props.onReleaseWaitlist}
+                  >
+                    {t('waitlist.releaseNowBtn')}
+                  </button>
+                </div>
+              </div>
+            )
+          })()}
+
+          {waitlist.status === 'acknowledged' && (
+            <div className="dcm-banner dcm-banner-success">
+              <span>
+                {t('waitlist.acknowledgedNote', {
+                  gpu: waitlist.claimedTarget ?? 'GPU',
+                  session: waitlist.claimedSessionName ?? '-',
+                })}
+              </span>
+            </div>
+          )}
+
+          {waitlist.status === 'auto_released' && waitlist.lastMessage && (
+            <div className="dcm-banner dcm-banner-warn">
+              <span>{waitlist.lastMessage}</span>
+            </div>
+          )}
+
+          {waitlist.status === 'error' && (waitlist.lastError || waitlist.lastMessage) && (
+            <div className="dcm-banner dcm-banner-error">
+              <span>{waitlist.lastMessage ?? waitlist.lastError}</span>
+            </div>
+          )}
+
+          {(waitlistActive || waitlist.attemptCount > 0) && !waitlistClaimed && (
+            <div className="dcm-row-tight" data-testid="waitlist-status-meta">
+              <span className="dcm-tag">{t('waitlist.attemptCount', { count: waitlist.attemptCount })}</span>
+              {waitlist.status === 'probing' && waitlist.currentTarget && (
+                <span className="dcm-tag dcm-tag-info">
+                  {t('waitlist.currentTarget', { target: waitlist.currentTarget })}
+                </span>
+              )}
+              {waitlist.status === 'waiting' && waitlist.nextAttemptAt && (
+                <span className="dcm-tag">
+                  {t('waitlist.nextCheck', { time: formatProbeTime(waitlist.nextAttemptAt) })}
+                </span>
+              )}
+            </div>
+          )}
+
+          {waitlistActive && waitlist.lastMessage && (
+            <div className="dcm-hint">{waitlist.lastMessage}</div>
+          )}
+
+          <div className="dcm-row-tight">
+            {waitlistActive ? (
+              <button
+                type="button"
+                className="dcm-btn"
+                disabled={busy}
+                data-testid="waitlist-stop-btn"
+                onClick={props.onStopWaitlist}
+              >
+                {t('waitlist.stopBtn')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="dcm-btn dcm-btn-primary"
+                disabled={
+                  busy
+                  || waitlistClaimed
+                  || selectedTargets.length === 0
+                  || account.authState !== 'AUTHENTICATED'
+                  || data.capabilities.createRuntime.level === 'unsupported'
+                }
+                title={selectedTargets.length === 0 ? t('waitlist.needTarget') : undefined}
+                data-testid="waitlist-start-btn"
+                onClick={() =>
+                  props.onStartWaitlist({
+                    targets: selectedTargets,
+                    intervalMinutes,
+                    autoReleaseMinutes,
+                  })
+                }
+              >
+                {t('waitlist.startBtn')}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Section 5: GPU Resources */}
       <div className="dcm-section">
         <div className="dcm-section-head">
           <span className="dcm-section-title">{t('gpu.sectionTitle')}</span>

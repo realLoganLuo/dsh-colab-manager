@@ -8,5 +8,7 @@ export interface ColabManagerPluginConfig {
   commandTimeoutMs?: number;
   createTimeoutMs?: number;
   allowMockMode?: boolean;
+  waitlistIntervalMsOverride?: number;
+  waitlistAutoReleaseMsOverride?: number;
 }
 export declare function apply(ctx: unknown, config?: ColabManagerPluginConfig): void;

@@ -14,7 +14,9 @@ import type {
   OverviewResponse,
   PluginSettings,
   SessionsDiagnosticsResponse,
+  StartWaitlistInput,
   SwitchGpuInput,
+  WaitlistState,
 } from '../shared/types.js'
 
 export class ColabClientError extends Error {
@@ -148,4 +150,24 @@ export function apiGetAvailabilityStatus(
 
 export function apiSetMockScenario(scenario: MockScenarioId | null): Promise<{ readonly mode: 'live' | 'mock'; readonly scenario: MockScenarioId | null }> {
   return callRoute('api/dsh-colab-manager/mock/scenario', { scenario })
+}
+
+export function apiStartWaitlist(input: StartWaitlistInput, signal?: AbortSignal): Promise<ActionResponse> {
+  return callRoute<ActionResponse>('api/dsh-colab-manager/waitlist/start', input as unknown as Record<string, unknown>, signal)
+}
+
+export function apiStopWaitlist(signal?: AbortSignal): Promise<ActionResponse> {
+  return callRoute<ActionResponse>('api/dsh-colab-manager/waitlist/stop', {}, signal)
+}
+
+export function apiAcknowledgeWaitlist(signal?: AbortSignal): Promise<ActionResponse> {
+  return callRoute<ActionResponse>('api/dsh-colab-manager/waitlist/acknowledge', {}, signal)
+}
+
+export function apiReleaseWaitlist(signal?: AbortSignal): Promise<ActionResponse> {
+  return callRoute<ActionResponse>('api/dsh-colab-manager/waitlist/release', {}, signal)
+}
+
+export function apiGetWaitlistStatus(signal?: AbortSignal): Promise<WaitlistState> {
+  return callRoute<WaitlistState>('api/dsh-colab-manager/waitlist/status', {}, signal)
 }

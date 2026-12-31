@@ -1,6 +1,6 @@
 {
   "name": "dsh-colab-manager",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Production Google Colab GPU resource manager plugin for DeepSeek Harness: monitor Compute Units, inspect eligible GPUs, estimate remaining runtime, manage Runtime lifecycle safely, and diagnose Colab/model proxy failures.",
   "icon": "./icon.svg",
   "type": "module",

@@ -2,6 +2,18 @@
 
 All notable changes to **DSH Colab Manager** are documented in this file.
 
+## [0.2.0] - 2026-12-31
+
+### Added
+- **GPU Waitlist / Auto-Claim (预约候补)**: queue one or more target GPUs (`G4`, `A100` High-RAM, `A100` Standard, `H100`, `L4`, `T4`) for sequential auto-allocation retries (`COLAB_CLI_ASSIGN_RETRIES=0`) on a configurable interval (`5 / 10 / 15` min, default **5 min**).
+- Host waitlist API routes: `/api/dsh-colab-manager/waitlist/{start,stop,acknowledge,release,status}`, automatic skip when an active runtime is already attached to prevent duplicate paid VMs, and safe timer/abort cleanup on `dispose()`.
+- **Global Top-Right Claim Popup (`WaitlistClaimToast`)**: renders globally via `createPortal(..., document.body)` with a live `MM:SS` countdown, progress bar, **Use Now (Keep GPU)** (cancels auto-release and opens Colab Manager), and **Release Now** (terminates immediately). Also surfaces a dismissible notice if auto-released.
+- **20-Minute Unacknowledged Auto-Release**: automatically terminates unacknowledged claimed VMs after the configured timeout (`10 / 15 / 20 / 30` min, default **20 min**) with up to 2 retries to protect Compute Units.
+- Optional browser `Notification` when a GPU is claimed (only when `Notification.permission === 'granted'`).
+- Dedicated **GPU Waitlist (Auto-Claim)** card in the Overview tab and 1-click ghost **Waitlist** button on eligible GPU cards.
+- Deterministic host options `waitlistIntervalMsOverride` and `waitlistAutoReleaseMsOverride` for fast integration tests.
+- Full bilingual (`zh-CN` / `en-US`) waitlist localization and integration tests covering 503 retry -> claim, acknowledge cancellation, auto-release timeout, and `stopWaitlist()` / `dispose()` cleanup.
+
 ## [0.1.0] - 2026-12-31
 
 ### Added

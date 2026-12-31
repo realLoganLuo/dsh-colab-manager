@@ -635,6 +635,125 @@ export const PANEL_CSS = `
   gap: 8px;
   margin-top: 4px;
 }
+
+/* Waitlist Target Chips & Controls */
+.dcm-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dcm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 0.5px solid var(--dsw-alias-border-l3, rgba(255, 255, 255, 0.14));
+  background: var(--dsw-alias-bg-layer-2, rgba(255, 255, 255, 0.04));
+  color: var(--dsw-alias-label-secondary, #a6b2c7);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.dcm-chip:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.09));
+  color: var(--dsw-alias-label-primary, #eceef2);
+}
+.dcm-chip-selected {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 18%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 55%, transparent);
+  color: var(--dsw-alias-label-primary, #eceef2);
+}
+.dcm-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Waitlist Claimed Inline Banner */
+.dcm-waitlist-claimed {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--dsw-radius-md, 10px);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 11%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 45%, transparent);
+}
+.dcm-countdown-text {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+/* Global Top-Right Waitlist Popup Notification */
+.dcm-toast {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 10000;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  background: var(--dsw-alias-bg-overlay, #1f232b);
+  color: var(--dsw-alias-label-primary, #eceef2);
+  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 13px;
+  line-height: 1.45;
+  border-radius: var(--dsw-radius-xl, 14px);
+  border: 0.5px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.16));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+}
+.dcm-toast *, .dcm-toast *::before, .dcm-toast *::after {
+  box-sizing: border-box;
+}
+.dcm-toast-claimed {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #22c55e) 55%, transparent);
+}
+.dcm-toast-auto-released {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f59e0b) 50%, transparent);
+}
+.dcm-toast-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dcm-toast-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 650;
+  min-width: 0;
+}
+.dcm-toast-meta {
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, #a6b2c7);
+  word-break: break-word;
+}
+.dcm-toast-urgent {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--dsw-alias-label-primary, #eceef2);
+  font-variant-numeric: tabular-nums;
+}
+.dcm-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dcm-toast-actions .dcm-btn-primary {
+  flex: 1 1 auto;
+}
 `
 
 export function ensureStyles(): () => void {

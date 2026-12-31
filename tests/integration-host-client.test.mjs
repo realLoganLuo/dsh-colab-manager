@@ -45,6 +45,7 @@ test('Client bundle loads cleanly via window.__ModuleLoader__.load and mounts al
   const mod = loaded.factory((spec) => {
     if (spec === 'react') return fakeReact
     if (spec === 'react/jsx-runtime') return fakeJsx
+    if (spec === 'react-dom') return { createPortal: (node) => node }
     throw new Error(`Unexpected require: ${spec}`)
   })
 
@@ -104,6 +105,11 @@ test('Client bundle loads cleanly via window.__ModuleLoader__.load and mounts al
 
   assert.ok(locales.dshColabManager?.zh)
   assert.ok(locales.dshColabManager?.en)
+  assert.deepEqual(
+    Object.keys(locales.dshColabManager.zh).sort(),
+    Object.keys(locales.dshColabManager.en).sort(),
+    'zh and en locale dictionaries must have 100% key parity',
+  )
   assert.equal(tabs.length, 1)
   assert.equal(tabs[0].id, 'dsh-colab-manager')
   assert.equal(tabs[0].kind, 'colab-manager')
@@ -173,6 +179,11 @@ test('Host Cordis plugin registers all routes, guards mock mode in production, a
     assert.ok(routes.has('/api/dsh-colab-manager/availability/probe'))
     assert.ok(routes.has('/api/dsh-colab-manager/availability/stop'))
     assert.ok(routes.has('/api/dsh-colab-manager/availability/status'))
+    assert.ok(routes.has('/api/dsh-colab-manager/waitlist/start'))
+    assert.ok(routes.has('/api/dsh-colab-manager/waitlist/stop'))
+    assert.ok(routes.has('/api/dsh-colab-manager/waitlist/acknowledge'))
+    assert.ok(routes.has('/api/dsh-colab-manager/waitlist/release'))
+    assert.ok(routes.has('/api/dsh-colab-manager/waitlist/status'))
 
     // Mock switching is refused when allowMockMode is false
     const mockRes = await routes.get('/api/dsh-colab-manager/mock/scenario').fetch(
@@ -456,6 +467,185 @@ test('HTTP 503 allocation marks GPU NO_CAPACITY immediately and sequential avail
     assert.equal((await host.getOverview({ forceRefresh: true })).runtimes.length, 0)
     assert.equal(status.accelerators.find((a) => a.code === 'G4')?.availabilityState, 'AVAILABLE')
     assert.equal(status.accelerators.find((a) => a.code === 'A100')?.availabilityState, 'AVAILABLE')
+  } finally {
+    host.dispose()
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+async function waitForCondition(predicate, timeoutMs = 4000, stepMs = 20) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    if (predicate()) return true
+    await new Promise((r) => setTimeout(r, stepMs))
+  }
+  return predicate()
+}
+
+test('Waitlist retries after 503, claims on next tick, attaches runtime, and sets autoReleaseAt', async () => {
+  const tmpDir = makeTempDir()
+  const baseMock = new MockColabProvider('healthy')
+  let createCalls = 0
+  const customProvider = {
+    getCapabilities: () => baseMock.getCapabilities(),
+    fetchSnapshot: (opts) => baseMock.fetchSnapshot(opts),
+    listRuntimes: (opts) => baseMock.listRuntimes(opts),
+    async createRuntime(req) {
+      createCalls++
+      if (createCalls === 1) {
+        throw new Error('Failed to issue request POST https://colab.research.google.com/tun/m/assign: Service Unavailable (HTTP 503)')
+      }
+      return baseMock.createRuntime(req)
+    },
+    probeAcceleratorCapacity: (req) => baseMock.probeAcceleratorCapacity(req),
+    terminateRuntime: (t) => baseMock.terminateRuntime(t),
+    restartKernel: (n) => baseMock.restartKernel(n),
+    getMetrics: (n) => baseMock.getMetrics(n),
+    startAuthLogin: () => baseMock.startAuthLogin(),
+    signOut: () => baseMock.signOut(),
+    dispose: () => baseMock.dispose(),
+  }
+
+  const host = new ColabManagerHost({
+    dataDir: tmpDir,
+    provider: customProvider,
+    allowMockMode: false,
+    waitlistIntervalMsOverride: 80,
+    waitlistAutoReleaseMsOverride: 500,
+  })
+  try {
+    const startRes = await host.startWaitlist({
+      targets: ['A100:hm'],
+      intervalMinutes: 5,
+      autoReleaseMinutes: 20,
+    })
+    assert.equal(startRes.ok, true)
+
+    const claimedOk = await waitForCondition(() => host.getWaitlistState().status === 'claimed')
+    assert.equal(claimedOk, true, `expected claimed, got ${host.getWaitlistState().status}`)
+    assert.ok(createCalls >= 2)
+
+    const wl = host.getWaitlistState()
+    assert.equal(wl.claimedTarget, 'A100:hm')
+    assert.ok(wl.claimedSessionName)
+    assert.ok(wl.autoReleaseAt)
+    assert.ok(Date.parse(wl.autoReleaseAt) > Date.now() - 1000)
+
+    const ov = await host.getOverview({ forceRefresh: true })
+    assert.equal(ov.runtimeState, 'CONNECTED')
+    assert.equal(ov.activeRuntime?.name, wl.claimedSessionName)
+    assert.equal(ov.waitlist.status, 'claimed')
+
+    // stopWaitlist() while claimed must NOT kill the claimed VM
+    const stopRes = await host.stopWaitlist()
+    assert.equal(stopRes.overview.waitlist.status, 'claimed')
+    assert.equal(stopRes.overview.runtimes.length, 1)
+
+    // acknowledgeWaitlist() cancels auto-release timer and keeps VM connected past timeout
+    const ackRes = await host.acknowledgeWaitlist()
+    assert.equal(ackRes.ok, true)
+    assert.equal(ackRes.overview.waitlist.status, 'acknowledged')
+    assert.equal(ackRes.overview.waitlist.autoReleaseAt, null)
+    assert.equal(ackRes.overview.activeRuntime?.name, wl.claimedSessionName)
+
+    // Wait longer than waitlistAutoReleaseMsOverride (500ms) to prove timer was cancelled
+    await new Promise((r) => setTimeout(r, 650))
+    const afterWait = await host.getOverview({ forceRefresh: true })
+    assert.equal(afterWait.waitlist.status, 'acknowledged')
+    assert.equal(afterWait.runtimes.length, 1)
+    assert.equal(afterWait.activeRuntime?.name, wl.claimedSessionName)
+
+    // releaseWaitlist() terminates VM immediately and resets state to idle
+    const relRes = await host.releaseWaitlist()
+    assert.equal(relRes.ok, true)
+    assert.equal(relRes.overview.waitlist.status, 'idle')
+    assert.equal(relRes.overview.runtimes.length, 0)
+    assert.equal(relRes.overview.activeRuntime, null)
+
+    // Manually terminating a claimed waitlist VM cancels auto-release and resets waitlist to idle
+    await host.startWaitlist({ targets: ['L4'], intervalMinutes: 5, autoReleaseMinutes: 20 })
+    const claimedAgain = await waitForCondition(() => host.getWaitlistState().status === 'claimed')
+    assert.equal(claimedAgain, true)
+    const manualSession = host.getWaitlistState().claimedSessionName
+    assert.ok(manualSession)
+    const manualTerm = await host.terminateRuntime({ target: manualSession, confirmed: true })
+    assert.equal(manualTerm.overview.waitlist.status, 'idle')
+    assert.equal(manualTerm.overview.waitlist.autoReleaseAt, null)
+    assert.equal(manualTerm.overview.waitlist.claimedSessionName, null)
+    assert.equal(manualTerm.overview.runtimes.length, 0)
+    await new Promise((r) => setTimeout(r, 600))
+    assert.equal(host.getWaitlistState().status, 'idle', 'auto-release timer must not fire after manual terminate')
+  } finally {
+    host.dispose()
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('Waitlist auto-releases unacknowledged claimed VM after timeout (with terminate retry) and cleans up on stop/dispose', async () => {
+  const tmpDir = makeTempDir()
+  const baseMock = new MockColabProvider('healthy')
+  let terminateCalls = 0
+  let createCalls = 0
+  const customProvider = {
+    getCapabilities: () => baseMock.getCapabilities(),
+    fetchSnapshot: (opts) => baseMock.fetchSnapshot(opts),
+    listRuntimes: (opts) => baseMock.listRuntimes(opts),
+    createRuntime(req) {
+      createCalls++
+      return baseMock.createRuntime(req)
+    },
+    probeAcceleratorCapacity: (req) => baseMock.probeAcceleratorCapacity(req),
+    async terminateRuntime(target) {
+      terminateCalls++
+      if (terminateCalls === 1) {
+        throw new Error('HTTP 503 transient terminate failure')
+      }
+      return baseMock.terminateRuntime(target)
+    },
+    restartKernel: (n) => baseMock.restartKernel(n),
+    getMetrics: (n) => baseMock.getMetrics(n),
+    startAuthLogin: () => baseMock.startAuthLogin(),
+    signOut: () => baseMock.signOut(),
+    dispose: () => baseMock.dispose(),
+  }
+
+  const host = new ColabManagerHost({
+    dataDir: tmpDir,
+    provider: customProvider,
+    allowMockMode: false,
+    waitlistIntervalMsOverride: 80,
+    waitlistAutoReleaseMsOverride: 150,
+  })
+  try {
+    await host.startWaitlist({ targets: ['L4'], intervalMinutes: 5, autoReleaseMinutes: 20 })
+    const claimed = await waitForCondition(() => host.getWaitlistState().status === 'claimed')
+    assert.equal(claimed, true)
+
+    // Wait for unacknowledged auto-release (retries terminateRuntime on first 503 failure)
+    const released = await waitForCondition(() => host.getWaitlistState().status === 'auto_released', 3000)
+    assert.equal(released, true, `expected auto_released, got ${host.getWaitlistState().status}`)
+    assert.equal(terminateCalls, 2)
+    const afterAuto = await host.getOverview({ forceRefresh: true })
+    assert.equal(afterAuto.runtimes.length, 0)
+    assert.equal(afterAuto.activeRuntime, null)
+    assert.match(afterAuto.waitlist.lastMessage ?? '', /自动归还/)
+
+    // Now test active runtime skip + stopWaitlist() resets cleanly
+    await host.createRuntime({ accelerator: 'T4', sessionName: 'existing-t4', confirmedCost: true })
+    const createsBeforeSkip = createCalls
+    await host.startWaitlist({ targets: ['G4'], intervalMinutes: 5, autoReleaseMinutes: 20 })
+    await new Promise((r) => setTimeout(r, 150))
+    assert.equal(createCalls, createsBeforeSkip, 'must skip allocation when activeRuntime is already attached')
+    const stopped = await host.stopWaitlist()
+    assert.equal(stopped.overview.waitlist.status, 'idle')
+
+    // Dispose cleans up timers cleanly
+    await host.disconnectClient()
+    await host.startWaitlist({ targets: ['G4'], intervalMinutes: 5, autoReleaseMinutes: 20 })
+    host.dispose()
+    const createsAtDispose = createCalls
+    await new Promise((r) => setTimeout(r, 200))
+    assert.equal(createCalls, createsAtDispose, 'disposed host must not fire waitlist retries')
   } finally {
     host.dispose()
     rmSync(tmpDir, { recursive: true, force: true })

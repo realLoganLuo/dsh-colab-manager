@@ -19,6 +19,7 @@ import type {
   SessionsDiagnosticsResponse,
 } from '../shared/types.js'
 import {
+  apiAcknowledgeWaitlist,
   apiClearCache,
   apiClearDiagnostics,
   apiConnectRuntime,
@@ -31,11 +32,14 @@ import {
   apiGetSettings,
   apiProbeAvailability,
   apiReconnectRuntime,
+  apiReleaseWaitlist,
   apiResetSettings,
   apiRestartKernel,
   apiSignOut,
   apiStartLogin,
+  apiStartWaitlist,
   apiStopAvailabilityProbe,
+  apiStopWaitlist,
   apiSwitchGpu,
   apiTerminateRuntime,
   apiUpdateSettings,
@@ -277,6 +281,32 @@ export function ColabManagerPanel(props: {
     }, 3000)
     return () => clearInterval(timer)
   }, [isProbing, isTabVisible, loadTab])
+
+  // Keep panel waitlist state synced with the global summaryStore background loop (no double polling).
+  const prevSyncedWaitlistStatusRef = useRef(props.summaryStore.getSnapshot().waitlist.status)
+  useEffect(() => {
+    return props.summaryStore.subscribe(() => {
+      const snap = props.summaryStore.getSnapshot()
+      const prevStatus = prevSyncedWaitlistStatusRef.current
+      prevSyncedWaitlistStatusRef.current = snap.waitlist.status
+      setOverviewState((prev) => {
+        if (!prev.data) return prev
+        return {
+          ...prev,
+          data: {
+            ...prev.data,
+            waitlist: snap.waitlist,
+          },
+        }
+      })
+      if (
+        prevStatus !== snap.waitlist.status
+        && (snap.waitlist.status === 'claimed' || snap.waitlist.status === 'auto_released')
+      ) {
+        void loadTab('overview', true)
+      }
+    })
+  }, [props.summaryStore, loadTab])
 
   const applyActionOverview = useCallback(
     (overview: OverviewResponse, message: string, warning?: string) => {
@@ -561,6 +591,30 @@ export function ColabManagerPanel(props: {
                   })
                   .catch(() => {})
               }
+              onStartWaitlist={(input) =>
+                void runMutation(async (signal) => {
+                  const res = await apiStartWaitlist(input, signal)
+                  applyActionOverview(res.overview, res.message, res.warning)
+                })
+              }
+              onStopWaitlist={() =>
+                void runMutation(async (signal) => {
+                  const res = await apiStopWaitlist(signal)
+                  applyActionOverview(res.overview, res.message, res.warning)
+                })
+              }
+              onAcknowledgeWaitlist={() =>
+                void runMutation(async (signal) => {
+                  const res = await apiAcknowledgeWaitlist(signal)
+                  applyActionOverview(res.overview, res.message, res.warning)
+                })
+              }
+              onReleaseWaitlist={() =>
+                void runMutation(async (signal) => {
+                  const res = await apiReleaseWaitlist(signal)
+                  applyActionOverview(res.overview, res.message, res.warning)
+                })
+              }
             />
           ) : null
         )}
@@ -614,7 +668,7 @@ export function ColabManagerPanel(props: {
           ) : settingsState.data ? (
             <SettingsView
               settings={settingsState.data}
-              pluginVersion={overviewState.data?.pluginVersion ?? '0.1.0'}
+              pluginVersion={overviewState.data?.pluginVersion ?? '0.2.0'}
               busy={mutationBusy}
               t={t}
               onSave={async (patch) => {

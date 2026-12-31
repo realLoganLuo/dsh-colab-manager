@@ -13,6 +13,7 @@ import type {
   DiagnosticError,
   MockScenarioId,
   PluginSettings,
+  StartWaitlistInput,
   SwitchGpuInput,
 } from './shared/types.js'
 import { ColabManagerHost, type ColabManagerHostOptions } from './host/manager.js'
@@ -243,6 +244,27 @@ export function apply(ctx: CordisContextLike, config: ColabManagerPluginConfig =
 
     mount('/api/dsh-colab-manager/availability/status', ['GET', 'POST'], async () => {
       return jsonOk(manager.getAvailabilityProbeStatus())
+    })
+
+    mount('/api/dsh-colab-manager/waitlist/start', ['POST'], async (request) => {
+      const body = await readJsonBody(request) as unknown as StartWaitlistInput
+      return jsonOk(await manager.startWaitlist(body))
+    })
+
+    mount('/api/dsh-colab-manager/waitlist/stop', ['POST'], async () => {
+      return jsonOk(await manager.stopWaitlist())
+    })
+
+    mount('/api/dsh-colab-manager/waitlist/acknowledge', ['POST'], async () => {
+      return jsonOk(await manager.acknowledgeWaitlist())
+    })
+
+    mount('/api/dsh-colab-manager/waitlist/release', ['POST'], async () => {
+      return jsonOk(await manager.releaseWaitlist())
+    })
+
+    mount('/api/dsh-colab-manager/waitlist/status', ['GET', 'POST'], async () => {
+      return jsonOk(manager.getWaitlistState())
     })
 
     mount('/api/dsh-colab-manager/mock/scenario', ['POST'], async (request) => {

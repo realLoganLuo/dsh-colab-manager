@@ -14,10 +14,15 @@
  * 6. `ctx.shortcuts.register` (`colab.manager.open`) when shortcuts service is available
  */
 import { useEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { formatElapsedClock } from '../shared/estimator.js'
-import { apiGetOverview } from './api.js'
+import {
+  apiAcknowledgeWaitlist,
+  apiGetOverview,
+  apiReleaseWaitlist,
+} from './api.js'
 import { ColabManagerPanel, type TabInfoLike } from './ColabManagerPanel.js'
-import { GpuChipIcon } from './icons.js'
+import { AlertIcon, GpuChipIcon } from './icons.js'
 import { en, interpolateLocale, zh, type LocaleKey } from './locales.js'
 import { createSummaryStore, useSummaryStore, type SummaryStore } from './store.js'
 import { ensureStyles } from './styles.js'
@@ -147,6 +152,181 @@ function GuideEntryCard(props: {
   )
 }
 
+function formatCountdownClock(remainingSeconds: number): string {
+  const safe = Math.max(0, Math.ceil(remainingSeconds))
+  const mins = Math.floor(safe / 60)
+  const secs = safe % 60
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+}
+
+function isWaitlistActive(status: string): boolean {
+  return status === 'waiting' || status === 'probing' || status === 'claimed'
+}
+
+function WaitlistClaimToast(props: {
+  readonly summaryStore: SummaryStore
+  readonly hostT: (key: LocaleKey, params?: Record<string, string | number>) => string
+  readonly onOpenPanel: () => void
+}): ReactNode {
+  const summary = useSummaryStore(props.summaryStore)
+  const waitlist = summary.waitlist
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [dismissedAutoReleaseKey, setDismissedAutoReleaseKey] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (waitlist.status !== 'claimed' || !waitlist.autoReleaseAt) return
+    setNowMs(Date.now())
+    const timer = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [waitlist.status, waitlist.autoReleaseAt])
+
+  useEffect(() => {
+    if (waitlist.status !== 'claimed') {
+      setActionError(null)
+    }
+  }, [waitlist.status])
+
+  if (typeof document === 'undefined' || !document.body) return null
+
+  const t = (key: LocaleKey, params?: Record<string, string | number>) =>
+    resolveText(props.hostT, summary.languageOverride, key, params)
+
+  if (waitlist.status === 'claimed') {
+    const deadlineMs = waitlist.autoReleaseAt ? Date.parse(waitlist.autoReleaseAt) : Number.NaN
+    const totalSeconds = Math.max(1, waitlist.autoReleaseMinutes * 60)
+    const remainingSeconds = Number.isFinite(deadlineMs)
+      ? Math.max(0, (deadlineMs - nowMs) / 1000)
+      : totalSeconds
+    const progressPercent = Math.max(0, Math.min(100, (remainingSeconds / totalSeconds) * 100))
+    const countdown = formatCountdownClock(remainingSeconds)
+    const gpuLabel = waitlist.claimedTarget ?? summary.activeGpu ?? 'GPU'
+    const sessionLabel = waitlist.claimedSessionName ?? summary.activeSessionName ?? ''
+
+    const handleUseNow = () => {
+      if (busy) return
+      setBusy(true)
+      setActionError(null)
+      void apiAcknowledgeWaitlist()
+        .then((res) => {
+          props.summaryStore.updateFromOverview(res.overview)
+          props.onOpenPanel()
+        })
+        .catch((err) => {
+          setActionError(err instanceof Error ? err.message : String(err))
+        })
+        .finally(() => setBusy(false))
+    }
+
+    const handleReleaseNow = () => {
+      if (busy) return
+      setBusy(true)
+      setActionError(null)
+      void apiReleaseWaitlist()
+        .then((res) => {
+          props.summaryStore.updateFromOverview(res.overview)
+        })
+        .catch((err) => {
+          setActionError(err instanceof Error ? err.message : String(err))
+        })
+        .finally(() => setBusy(false))
+    }
+
+    return createPortal(
+      <div
+        className="dcm-toast dcm-toast-claimed"
+        role="alertdialog"
+        aria-live="assertive"
+        data-testid="waitlist-claim-toast"
+      >
+        <div className="dcm-toast-head">
+          <div className="dcm-toast-title">
+            <span className="dcm-dot dcm-dot-connected" />
+            <span>{t('waitlist.status.claimed')}</span>
+          </div>
+          <span className="dcm-tag dcm-tag-success">{countdown}</span>
+        </div>
+
+        <div className="dcm-toast-meta">
+          {t('waitlist.claimedMeta', { gpu: gpuLabel, session: sessionLabel || '-' })}
+        </div>
+
+        <p className="dcm-toast-urgent">
+          {t('waitlist.claimedHeadline', { countdown })}
+        </p>
+
+        <div className="dcm-progress-track">
+          <div
+            className={`dcm-progress-fill ${progressPercent < 20 ? 'dcm-progress-fill-warn' : 'dcm-progress-fill-success'}`}
+            style={{ width: `${progressPercent}%` }}
+          />
+        </div>
+
+        {actionError && (
+          <div className="dcm-banner dcm-banner-error">
+            <span>{actionError}</span>
+          </div>
+        )}
+
+        <div className="dcm-toast-actions">
+          <button
+            type="button"
+            className="dcm-btn dcm-btn-primary"
+            disabled={busy}
+            data-testid="waitlist-toast-use-btn"
+            onClick={handleUseNow}
+          >
+            {t('waitlist.useNowBtn')}
+          </button>
+          <button
+            type="button"
+            className="dcm-btn dcm-btn-danger"
+            disabled={busy}
+            data-testid="waitlist-toast-release-btn"
+            onClick={handleReleaseNow}
+          >
+            {t('waitlist.releaseNowBtn')}
+          </button>
+        </div>
+      </div>,
+      document.body,
+    )
+  }
+
+  if (waitlist.status === 'auto_released') {
+    const noticeKey = `${waitlist.claimedAt ?? ''}:${waitlist.lastMessage ?? ''}`
+    if (dismissedAutoReleaseKey === noticeKey) return null
+    return createPortal(
+      <div
+        className="dcm-toast dcm-toast-auto-released"
+        role="status"
+        data-testid="waitlist-auto-released-toast"
+      >
+        <div className="dcm-toast-head">
+          <div className="dcm-toast-title">
+            <AlertIcon size={14} />
+            <span>{t('waitlist.autoReleasedTitle')}</span>
+          </div>
+          <button
+            type="button"
+            className="dcm-btn dcm-btn-ghost"
+            style={{ height: 22, padding: '0 6px' }}
+            data-testid="waitlist-auto-released-dismiss-btn"
+            onClick={() => setDismissedAutoReleaseKey(noticeKey)}
+          >
+            {t('waitlist.dismissBtn')}
+          </button>
+        </div>
+        <div className="dcm-toast-meta">{waitlist.lastMessage}</div>
+      </div>,
+      document.body,
+    )
+  }
+
+  return null
+}
+
 function BottomStatusPill(props: {
   readonly summaryStore: SummaryStore
   readonly hostT: (key: LocaleKey, params?: Record<string, string | number>) => string
@@ -162,7 +342,15 @@ function BottomStatusPill(props: {
     return () => clearInterval(timer)
   }, [summary.showStatusBar, summary.badge, summary.connectedAtIso])
 
-  if (!summary.showStatusBar) return null
+  const toast = (
+    <WaitlistClaimToast
+      summaryStore={props.summaryStore}
+      hostT={props.hostT}
+      onOpenPanel={props.onOpenPanel}
+    />
+  )
+
+  if (!summary.showStatusBar) return toast
 
   const t = (key: LocaleKey) => resolveText(props.hostT, summary.languageOverride, key)
   void tick
@@ -189,16 +377,19 @@ function BottomStatusPill(props: {
   ].filter(Boolean).join('\n')
 
   return (
-    <button
-      type="button"
-      className="dcm-dock-pill"
-      data-testid="colab-status-pill"
-      title={tooltipLines}
-      onClick={props.onOpenPanel}
-    >
-      <span className={`dcm-dot dcm-dot-${summary.badge}`} />
-      <span>{label}</span>
-    </button>
+    <>
+      <button
+        type="button"
+        className="dcm-dock-pill"
+        data-testid="colab-status-pill"
+        title={tooltipLines}
+        onClick={props.onOpenPanel}
+      >
+        <span className={`dcm-dot dcm-dot-${summary.badge}`} />
+        <span>{label}</span>
+      </button>
+      {toast}
+    </>
   )
 }
 
@@ -220,8 +411,69 @@ export function apply(ctx: ClientContextLike): void {
     .catch(() => {
       // Non-fatal: panel will surface full diagnostics when opened
     })
+
+  // Lightweight 5-second background sync ONLY while waitlist is active ('waiting' | 'probing' | 'claimed')
+  // so the global top-right popup appears promptly even when the right sidebar is closed.
+  let waitlistSyncTimer: ReturnType<typeof setInterval> | null = null
+  let waitlistSyncInflight = false
+  let prevWaitlistStatus = summaryStore.getSnapshot().waitlist.status
+
+  const stopWaitlistSync = () => {
+    if (waitlistSyncTimer) {
+      clearInterval(waitlistSyncTimer)
+      waitlistSyncTimer = null
+    }
+  }
+
+  const syncWaitlistLoop = () => {
+    const snap = summaryStore.getSnapshot()
+    const currentStatus = snap.waitlist.status
+
+    if (prevWaitlistStatus !== 'claimed' && currentStatus === 'claimed') {
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          const title = resolveText(hostT, snap.languageOverride, 'waitlist.notifTitle')
+          const body = resolveText(hostT, snap.languageOverride, 'waitlist.notifBody', {
+            gpu: snap.waitlist.claimedTarget ?? snap.activeGpu ?? 'GPU',
+            session: snap.waitlist.claimedSessionName ?? snap.activeSessionName ?? '',
+            min: snap.waitlist.autoReleaseMinutes,
+          })
+          new Notification(title, { body })
+        }
+      } catch {
+        // Notification API optional; never block UI
+      }
+    }
+    prevWaitlistStatus = currentStatus
+
+    if (isWaitlistActive(currentStatus)) {
+      if (!waitlistSyncTimer) {
+        waitlistSyncTimer = setInterval(() => {
+          if (initAbort.signal.aborted || waitlistSyncInflight) return
+          waitlistSyncInflight = true
+          void apiGetOverview(false, initAbort.signal)
+            .then((ov) => {
+              if (!initAbort.signal.aborted) summaryStore.updateFromOverview(ov)
+            })
+            .catch(() => {
+              // Non-fatal background sync error
+            })
+            .finally(() => {
+              waitlistSyncInflight = false
+            })
+        }, 5000)
+      }
+    } else {
+      stopWaitlistSync()
+    }
+  }
+
+  const unsubWaitlistWatch = summaryStore.subscribe(syncWaitlistLoop)
+
   ctx.effect(() => () => {
     initAbort.abort()
+    stopWaitlistSync()
+    unsubWaitlistWatch()
     summaryStore.reset()
   }, 'dsh-colab-manager: summary store')
 

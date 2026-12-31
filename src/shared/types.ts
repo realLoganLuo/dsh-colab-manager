@@ -77,6 +77,40 @@ export interface AvailabilityProbeState {
   readonly results: Readonly<Record<string, GpuProbeRecord>>
 }
 
+export type WaitlistStatus =
+  | 'idle'
+  | 'waiting'
+  | 'probing'
+  | 'claimed'
+  | 'acknowledged'
+  | 'auto_released'
+  | 'error'
+
+export interface WaitlistState {
+  readonly status: WaitlistStatus
+  readonly targets: readonly string[]
+  readonly intervalMinutes: number
+  readonly autoReleaseMinutes: number
+  readonly startedAt: string | null
+  readonly lastAttemptAt: string | null
+  readonly nextAttemptAt: string | null
+  readonly attemptCount: number
+  readonly currentTarget: string | null
+  readonly claimedTarget: string | null
+  readonly claimedSessionName: string | null
+  readonly claimedEndpoint: string | null
+  readonly claimedAt: string | null
+  readonly autoReleaseAt: string | null
+  readonly lastMessage: string | null
+  readonly lastError: string | null
+}
+
+export interface StartWaitlistInput {
+  readonly targets?: readonly string[]
+  readonly intervalMinutes?: number
+  readonly autoReleaseMinutes?: number
+}
+
 export type DiagnosticLayer =
   | 'google_auth'
   | 'account_quota'
@@ -313,6 +347,7 @@ export interface OverviewResponse {
   readonly lastError: DiagnosticError | null
   readonly settings: PluginSettings
   readonly availabilityProbe: AvailabilityProbeState
+  readonly waitlist: WaitlistState
 }
 
 export interface SessionsDiagnosticsResponse {

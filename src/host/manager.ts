@@ -38,7 +38,9 @@ import type {
   RuntimeLifecycleState,
   RuntimeSession,
   SessionsDiagnosticsResponse,
+  StartWaitlistInput,
   SwitchGpuInput,
+  WaitlistState,
 } from '../shared/types.js'
 import { LocalModelServiceAdapter } from './model-service-adapter.js'
 import {
@@ -56,7 +58,7 @@ import {
 } from './provider.js'
 import { DEFAULT_PROBE_TARGETS, PluginStateStore } from './settings-store.js'
 
-export const PLUGIN_VERSION = '0.1.0'
+export const PLUGIN_VERSION = '0.2.0'
 
 export const OFFICIAL_LINKS = {
   colabHome: 'https://colab.research.google.com/',
@@ -72,12 +74,39 @@ export interface ColabManagerHostOptions extends ColabCliProviderOptions {
   /** Allow switching into Mock test scenarios (defaults to false in production unless enabled via env/config). */
   readonly allowMockMode?: boolean
   readonly initialMockScenario?: MockScenarioId | null
+  /** Deterministic test override for waitlist polling interval in milliseconds. */
+  readonly waitlistIntervalMsOverride?: number
+  /** Deterministic test override for waitlist unacknowledged auto-release timeout in milliseconds. */
+  readonly waitlistAutoReleaseMsOverride?: number
 }
 
 const WHOAMI_CACHE_TTL_MS = 5 * 60 * 1000
 const PROBE_TTL_MS = 30 * 60 * 1000
 const PROBE_INTER_TARGET_DELAY_MS = 1500
 const PROBE_STARTUP_DELAY_MS = 15_000
+const DEFAULT_WAITLIST_INTERVAL_MINUTES = 5
+const DEFAULT_WAITLIST_AUTO_RELEASE_MINUTES = 20
+
+function createIdleWaitlistState(): WaitlistState {
+  return {
+    status: 'idle',
+    targets: [],
+    intervalMinutes: DEFAULT_WAITLIST_INTERVAL_MINUTES,
+    autoReleaseMinutes: DEFAULT_WAITLIST_AUTO_RELEASE_MINUTES,
+    startedAt: null,
+    lastAttemptAt: null,
+    nextAttemptAt: null,
+    attemptCount: 0,
+    currentTarget: null,
+    claimedTarget: null,
+    claimedSessionName: null,
+    claimedEndpoint: null,
+    claimedAt: null,
+    autoReleaseAt: null,
+    lastMessage: null,
+    lastError: null,
+  }
+}
 
 function formatShortTime(iso: string): string {
   const d = new Date(iso)
@@ -112,6 +141,15 @@ export class ColabManagerHost {
   private probeLastError: string | null = null
   private probeAbortController: AbortController | null = null
   private probeTimer: ReturnType<typeof setTimeout> | null = null
+
+  private readonly waitlistIntervalMsOverride?: number
+  private readonly waitlistAutoReleaseMsOverride?: number
+  private waitlist: WaitlistState = createIdleWaitlistState()
+  private waitlistTimer: ReturnType<typeof setTimeout> | null = null
+  private waitlistAutoReleaseTimer: ReturnType<typeof setTimeout> | null = null
+  private waitlistAbortController: AbortController | null = null
+  private waitlistGeneration = 0
+
   private disposed = false
 
   constructor(options: ColabManagerHostOptions = {}) {
@@ -120,6 +158,18 @@ export class ColabManagerHost {
       options.allowMockMode
       || process.env.DSH_COLAB_ALLOW_MOCK === '1',
     )
+    this.waitlistIntervalMsOverride =
+      typeof options.waitlistIntervalMsOverride === 'number'
+      && Number.isFinite(options.waitlistIntervalMsOverride)
+      && options.waitlistIntervalMsOverride >= 0
+        ? options.waitlistIntervalMsOverride
+        : undefined
+    this.waitlistAutoReleaseMsOverride =
+      typeof options.waitlistAutoReleaseMsOverride === 'number'
+      && Number.isFinite(options.waitlistAutoReleaseMsOverride)
+      && options.waitlistAutoReleaseMsOverride >= 0
+        ? options.waitlistAutoReleaseMsOverride
+        : undefined
     if (options.initialMockScenario && this.allowMockMode) {
       this.mockProvider = new MockColabProvider(options.initialMockScenario)
     }
@@ -207,6 +257,13 @@ export class ColabManagerHost {
 
     try {
       if (this.probeRunning || this.busyOps.size > 0) return
+      if (
+        this.waitlist.status === 'waiting'
+        || this.waitlist.status === 'probing'
+        || this.waitlist.status === 'claimed'
+      ) {
+        return
+      }
       const overview = await this.getOverview({ forceRefresh: true })
       if (overview.account.authState !== 'AUTHENTICATED') return
       if (overview.runtimes.length > 0) return
@@ -354,6 +411,586 @@ export class ColabManagerHost {
     return { state, accelerators }
   }
 
+  private clearWaitlistPolling(): void {
+    if (this.waitlistTimer) {
+      clearTimeout(this.waitlistTimer)
+      this.waitlistTimer = null
+    }
+    if (this.waitlistAbortController) {
+      this.waitlistAbortController.abort()
+      this.waitlistAbortController = null
+    }
+  }
+
+  private clearWaitlistAutoReleaseTimer(): void {
+    if (this.waitlistAutoReleaseTimer) {
+      clearTimeout(this.waitlistAutoReleaseTimer)
+      this.waitlistAutoReleaseTimer = null
+    }
+  }
+
+  private getWaitlistIntervalMs(intervalMinutes: number): number {
+    return this.waitlistIntervalMsOverride ?? (intervalMinutes * 60_000)
+  }
+
+  private getWaitlistAutoReleaseMs(autoReleaseMinutes: number): number {
+    return this.waitlistAutoReleaseMsOverride ?? (autoReleaseMinutes * 60_000)
+  }
+
+  private updateWaitlist(patch: Partial<WaitlistState>): WaitlistState {
+    this.waitlist = {
+      ...this.waitlist,
+      ...patch,
+      targets: patch.targets ? [...patch.targets] : [...this.waitlist.targets],
+    }
+    if (this.lastOverviewCache) {
+      this.lastOverviewCache = {
+        ...this.lastOverviewCache,
+        waitlist: this.getWaitlistState(),
+      }
+    }
+    return this.getWaitlistState()
+  }
+
+  getWaitlistState(): WaitlistState {
+    return {
+      ...this.waitlist,
+      targets: [...this.waitlist.targets],
+    }
+  }
+
+  private scheduleWaitlistNextTick(gen: number): void {
+    if (this.disposed || gen !== this.waitlistGeneration) return
+    if (this.waitlist.status !== 'waiting' && this.waitlist.status !== 'probing') return
+    if (this.waitlistTimer) {
+      clearTimeout(this.waitlistTimer)
+      this.waitlistTimer = null
+    }
+    const intervalMs = this.getWaitlistIntervalMs(this.waitlist.intervalMinutes)
+    const nextAttemptAt = new Date(Date.now() + intervalMs).toISOString()
+    this.updateWaitlist({ status: 'waiting', currentTarget: null, nextAttemptAt })
+    this.waitlistTimer = setTimeout(() => {
+      this.waitlistTimer = null
+      void this.runWaitlistAttempt(gen)
+    }, intervalMs)
+    if (typeof this.waitlistTimer === 'object' && this.waitlistTimer !== null && 'unref' in this.waitlistTimer) {
+      this.waitlistTimer.unref()
+    }
+  }
+
+  private async runWaitlistAttempt(gen: number): Promise<void> {
+    if (this.disposed || gen !== this.waitlistGeneration) return
+    if (this.waitlist.status === 'claimed' || this.waitlist.status === 'acknowledged') return
+
+    const targets = this.normalizeProbeTargets(this.waitlist.targets)
+    if (targets.length === 0) {
+      this.updateWaitlist({
+        status: 'error',
+        currentTarget: null,
+        nextAttemptAt: null,
+        lastError: '候补目标列表为空',
+        lastMessage: '候补目标列表为空，已停止',
+      })
+      return
+    }
+
+    const controller = new AbortController()
+    this.waitlistAbortController = controller
+
+    try {
+      // Check current account & active runtime before attempting allocation so we never allocate duplicate paid VMs.
+      let overview: OverviewResponse
+      try {
+        overview = await this.getOverview({ forceRefresh: true, signal: controller.signal })
+      } catch (err) {
+        if (controller.signal.aborted || this.disposed || gen !== this.waitlistGeneration) return
+        const diag = classifyColabError(err, { defaultLayer: 'local_client' })
+        this.updateWaitlist({
+          lastError: diag.title,
+          lastMessage: `状态检查失败：${diag.title}，将在下次周期重试`,
+        })
+        this.scheduleWaitlistNextTick(gen)
+        return
+      }
+
+      if (controller.signal.aborted || this.disposed || gen !== this.waitlistGeneration) return
+
+      if (overview.account.authState !== 'AUTHENTICATED') {
+        this.updateWaitlist({
+          status: 'error',
+          currentTarget: null,
+          nextAttemptAt: null,
+          lastError: 'Google 授权已失效或未登录',
+          lastMessage: '请先登录后再启用 GPU 预约候补',
+        })
+        return
+      }
+
+      if (overview.activeRuntime !== null) {
+        this.updateWaitlist({
+          status: 'waiting',
+          currentTarget: null,
+          lastError: null,
+          lastMessage: `检测到已有活跃连接（${overview.activeRuntime.name ?? overview.activeRuntime.endpoint}），跳过本次自动抢占以避免重复计费`,
+        })
+        this.scheduleWaitlistNextTick(gen)
+        return
+      }
+
+      const settings = this.store.getSettings()
+      const accountKey = this.activeAccountKey(overview.account.accountKey ?? null)
+
+      for (let i = 0; i < targets.length; i++) {
+        if (controller.signal.aborted || this.disposed || gen !== this.waitlistGeneration) return
+        const target = targets[i]
+        const suffix = Math.random().toString(16).slice(2, 6)
+        const req = normalizeCreateRequest({
+          accelerator: target.accelerator,
+          variant: 'GPU',
+          highMem: target.highMem,
+          sessionName: `dsh-cm-waitlist-${target.accelerator.toLowerCase()}-${suffix}`,
+          confirmedCost: true,
+        })
+
+        const lockKey = `create:${req.accelerator}`
+        if (this.busyOps.has(lockKey)) {
+          this.updateWaitlist({
+            status: 'probing',
+            currentTarget: target.targetKey,
+            lastMessage: `${target.targetKey} 当前正有分配请求进行中，跳过本次尝试`,
+          })
+          continue
+        }
+
+        this.busyOps.add(lockKey)
+        this.updateWaitlist({
+          status: 'probing',
+          currentTarget: target.targetKey,
+          nextAttemptAt: null,
+          attemptCount: this.waitlist.attemptCount + 1,
+          lastAttemptAt: new Date().toISOString(),
+          lastMessage: `正在尝试申请 ${target.targetKey}…`,
+        })
+
+        let created: { readonly sessionName: string; readonly accelerator: string } | null = null
+        try {
+          created = await this.activeProvider().createRuntime(req, {
+            authProvider: settings.authProvider,
+            signal: controller.signal,
+          })
+        } catch (err) {
+          if (controller.signal.aborted || this.disposed || gen !== this.waitlistGeneration) {
+            return
+          }
+          const diag = classifyColabError(err, { defaultLayer: 'runtime_allocation' })
+          if (
+            diag.code === 'GPU_ALLOCATION_SERVICE_UNAVAILABLE'
+            || diag.code === 'GPU_ALLOCATION_REFUSED'
+            || diag.code === 'CONNECTION_TIMEOUT'
+          ) {
+            this.recentCapacityLimitedGpus.set(req.accelerator, Date.now())
+            this.store.setProbeResult(accountKey, {
+              targetKey: makeProbeTargetKey(req.accelerator, req.highMem),
+              accelerator: req.accelerator,
+              highMem: req.highMem,
+              status: 'no_capacity',
+              checkedAt: new Date().toISOString(),
+              httpStatus: diag.httpStatus ?? null,
+              summary: diag.httpStatus ? `实测无容量 (HTTP ${diag.httpStatus})` : '实测无容量（分配超时）',
+              source: 'allocate_attempt',
+            })
+          }
+          this.updateWaitlist({
+            lastError: diag.title,
+            lastMessage: `${target.targetKey} 暂未抢占成功：${diag.title}`,
+          })
+        } finally {
+          this.busyOps.delete(lockKey)
+        }
+
+        if (created) {
+          // FIRST successful allocation: keep & attach VM immediately, start auto-release timer.
+          const claimedAtIso = new Date().toISOString()
+          this.recentCapacityLimitedGpus.delete(req.accelerator)
+          this.store.setProbeResult(accountKey, {
+            targetKey: makeProbeTargetKey(req.accelerator, req.highMem),
+            accelerator: req.accelerator,
+            highMem: req.highMem,
+            status: 'available',
+            checkedAt: claimedAtIso,
+            httpStatus: 200,
+            summary: '候补已抢占成功',
+            source: 'allocate_attempt',
+          })
+          this.store.markPluginCreated(created.sessionName, created.accelerator)
+
+          let matchedEndpoint: string | null = null
+          let matchedHardware = created.accelerator
+          try {
+            const postOverview = await this.getOverview({ forceRefresh: true })
+            const matched = postOverview.runtimes.find((r) => r.name === created.sessionName)
+            if (matched) {
+              matchedEndpoint = matched.endpoint
+              matchedHardware = matched.hardwareLabel
+              const attachKey = postOverview.account.accountKey ?? accountKey
+              this.store.setAttachedRuntime(attachKey, {
+                target: matched.name ?? matched.endpoint,
+                endpoint: matched.endpoint,
+                accelerator: matched.hardwareLabel,
+                attachedAt: claimedAtIso,
+              })
+              this.setRuntimeState('CONNECTED')
+            } else {
+              this.store.setAttachedRuntime(accountKey, {
+                target: created.sessionName,
+                endpoint: created.sessionName,
+                accelerator: created.accelerator,
+                attachedAt: claimedAtIso,
+              })
+              this.setRuntimeState('CONNECTED')
+            }
+          } catch {
+            this.store.setAttachedRuntime(accountKey, {
+              target: created.sessionName,
+              endpoint: created.sessionName,
+              accelerator: created.accelerator,
+              attachedAt: claimedAtIso,
+            })
+            this.setRuntimeState('CONNECTED')
+          }
+
+          if (this.waitlistAbortController === controller) {
+            this.waitlistAbortController = null
+          }
+          if (this.waitlistTimer) {
+            clearTimeout(this.waitlistTimer)
+            this.waitlistTimer = null
+          }
+
+          const autoReleaseMs = this.getWaitlistAutoReleaseMs(this.waitlist.autoReleaseMinutes)
+          const autoReleaseAt = new Date(Date.now() + autoReleaseMs).toISOString()
+
+          this.updateWaitlist({
+            status: 'claimed',
+            currentTarget: null,
+            nextAttemptAt: null,
+            claimedTarget: target.targetKey,
+            claimedSessionName: created.sessionName,
+            claimedEndpoint: matchedEndpoint ?? created.sessionName,
+            claimedAt: claimedAtIso,
+            autoReleaseAt,
+            lastError: null,
+            lastMessage: `已抢占到 ${matchedHardware}（${created.sessionName}）！请尽快确认使用，否则将在 ${this.waitlist.autoReleaseMinutes} 分钟后自动归还`,
+          })
+
+          // Refresh cached overview so UI & status bar immediately show attached runtime and claimed waitlist state
+          try {
+            await this.getOverview({ forceRefresh: true })
+          } catch {
+            // Non-fatal: waitlist state is already updated
+          }
+
+          if (!this.disposed && gen === this.waitlistGeneration && this.waitlist.status === 'claimed') {
+            this.clearWaitlistAutoReleaseTimer()
+            this.waitlistAutoReleaseTimer = setTimeout(() => {
+              this.waitlistAutoReleaseTimer = null
+              void this.handleWaitlistAutoRelease(gen)
+            }, autoReleaseMs)
+            if (typeof this.waitlistAutoReleaseTimer === 'object' && this.waitlistAutoReleaseTimer !== null && 'unref' in this.waitlistAutoReleaseTimer) {
+              this.waitlistAutoReleaseTimer.unref()
+            }
+          }
+          return
+        }
+
+        if (i < targets.length - 1 && !controller.signal.aborted && !this.disposed && gen === this.waitlistGeneration) {
+          const delayMs = this.isMockMode() || this.waitlistIntervalMsOverride !== undefined ? 0 : PROBE_INTER_TARGET_DELAY_MS
+          if (delayMs > 0) {
+            await new Promise<void>((resolve) => {
+              const t = setTimeout(resolve, delayMs)
+              const onAbort = () => {
+                clearTimeout(t)
+                resolve()
+              }
+              controller.signal.addEventListener('abort', onAbort, { once: true })
+            })
+          }
+        }
+      }
+
+      if (!controller.signal.aborted && !this.disposed && gen === this.waitlistGeneration && this.waitlist.status === 'probing') {
+        this.updateWaitlist({
+          lastMessage: `本轮未抢占到可用 GPU，将于 ${this.waitlist.intervalMinutes} 分钟后自动重试`,
+        })
+        this.scheduleWaitlistNextTick(gen)
+      }
+    } finally {
+      if (this.waitlistAbortController === controller) {
+        this.waitlistAbortController = null
+      }
+    }
+  }
+
+  private async handleWaitlistAutoRelease(gen: number): Promise<void> {
+    if (this.disposed || gen !== this.waitlistGeneration || this.waitlist.status !== 'claimed') return
+    const sessionName = this.waitlist.claimedSessionName
+    const endpoint = this.waitlist.claimedEndpoint
+    const claimedTarget = this.waitlist.claimedTarget
+    const autoReleaseMinutes = this.waitlist.autoReleaseMinutes
+    const targetToTerminate = sessionName ?? endpoint
+    const settings = this.store.getSettings()
+    const accountKey = this.activeAccountKey()
+
+    let terminateError: string | null = null
+    if (targetToTerminate) {
+      // Attempt terminateRuntime with up to 2 retries (3 total attempts)
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await this.activeProvider().terminateRuntime(targetToTerminate, {
+            authProvider: settings.authProvider,
+          })
+          terminateError = null
+          break
+        } catch (err) {
+          const diag = classifyColabError(err, { defaultLayer: 'gpu_runtime' })
+          terminateError = diag.message
+        }
+      }
+    }
+
+    if (sessionName) {
+      this.store.unmarkPluginCreated(sessionName)
+    }
+    const attached = this.store.getAttachedRuntime(accountKey)
+    if (
+      attached
+      && ((sessionName && attached.target === sessionName) || (endpoint && attached.endpoint === endpoint))
+    ) {
+      this.store.setAttachedRuntime(accountKey, null)
+    }
+    this.setRuntimeState('TERMINATED')
+
+    const label = claimedTarget
+      ? `${claimedTarget}${sessionName ? ` (${sessionName})` : ''}`
+      : (sessionName ?? endpoint ?? 'GPU')
+
+    if (terminateError) {
+      this.updateWaitlist({
+        status: 'auto_released',
+        currentTarget: null,
+        nextAttemptAt: null,
+        autoReleaseAt: null,
+        lastError: `自动释放时出现异常：${terminateError}`,
+        lastMessage: `${label} 超过 ${autoReleaseMinutes} 分钟未使用，自动归还尝试失败，请尽快在「会话与诊断」手动核对并释放以保护 Compute Units`,
+      })
+    } else {
+      this.updateWaitlist({
+        status: 'auto_released',
+        currentTarget: null,
+        nextAttemptAt: null,
+        autoReleaseAt: null,
+        lastError: null,
+        lastMessage: `${label} 因超过 ${autoReleaseMinutes} 分钟未确认使用，已自动归还以保护 Compute Units`,
+      })
+    }
+
+    try {
+      await this.getOverview({ forceRefresh: true })
+    } catch {
+      // Non-fatal: state already updated
+    }
+  }
+
+  async startWaitlist(input: StartWaitlistInput = {}): Promise<ActionResponse> {
+    if (this.waitlist.status === 'claimed') {
+      throw classifyColabError(
+        new Error('当前已有已抢占待确认的 GPU 资源，请先点击「立即使用」或「立即归还」'),
+        { defaultLayer: 'runtime_allocation', source: 'host_manager' },
+      )
+    }
+
+    const overview = await this.getOverview({ forceRefresh: false })
+    if (overview.account.authState !== 'AUTHENTICATED') {
+      throw classifyColabError(
+        new Error('HTTP 401: 请先登录 Google 账户后再开启 GPU 预约候补'),
+        { defaultLayer: 'google_auth', source: 'host_manager' },
+      )
+    }
+
+    const rawTargets = input.targets ?? []
+    const normalized = this.normalizeProbeTargets(rawTargets.length > 0 ? rawTargets : [''])
+    if (normalized.length === 0) {
+      throw classifyColabError(
+        new Error('请至少选择一个目标 GPU 型号'),
+        { defaultLayer: 'runtime_allocation', source: 'host_manager' },
+      )
+    }
+
+    const rawInterval = typeof input.intervalMinutes === 'number' && Number.isFinite(input.intervalMinutes)
+      ? input.intervalMinutes
+      : DEFAULT_WAITLIST_INTERVAL_MINUTES
+    const intervalMinutes = Math.max(1, Math.min(60, Math.round(rawInterval)))
+
+    const rawAutoRelease = typeof input.autoReleaseMinutes === 'number' && Number.isFinite(input.autoReleaseMinutes)
+      ? input.autoReleaseMinutes
+      : DEFAULT_WAITLIST_AUTO_RELEASE_MINUTES
+    const autoReleaseMinutes = Math.max(5, Math.min(60, Math.round(rawAutoRelease)))
+
+    // Stop any running availability probe to avoid concurrent allocation requests.
+    this.stopAvailabilityProbe()
+    this.clearWaitlistPolling()
+    this.clearWaitlistAutoReleaseTimer()
+
+    const gen = ++this.waitlistGeneration
+    const targetKeys = normalized.map((t) => t.targetKey)
+    const nowIso = new Date().toISOString()
+
+    this.updateWaitlist({
+      status: 'waiting',
+      targets: targetKeys,
+      intervalMinutes,
+      autoReleaseMinutes,
+      startedAt: nowIso,
+      lastAttemptAt: null,
+      nextAttemptAt: null,
+      attemptCount: 0,
+      currentTarget: targetKeys[0],
+      claimedTarget: null,
+      claimedSessionName: null,
+      claimedEndpoint: null,
+      claimedAt: null,
+      autoReleaseAt: null,
+      lastError: null,
+      lastMessage: `已开启 GPU 预约候补：${targetKeys.join(' / ')}（每 ${intervalMinutes} 分钟重试，抢占后 ${autoReleaseMinutes} 分钟未确认自动归还）`,
+    })
+
+    // Fire first allocation attempt immediately without blocking the HTTP response.
+    void this.runWaitlistAttempt(gen)
+
+    const synced: OverviewResponse = {
+      ...overview,
+      busyOperations: [...this.busyOps],
+      waitlist: this.getWaitlistState(),
+    }
+    return {
+      ok: true,
+      message: `已开启 GPU 预约候补（${targetKeys.join(' / ')}）`,
+      overview: synced,
+    }
+  }
+
+  async stopWaitlist(): Promise<ActionResponse> {
+    this.clearWaitlistPolling()
+    if (this.waitlist.status === 'claimed') {
+      const overview = await this.getOverview({ forceRefresh: false })
+      return {
+        ok: true,
+        message: '已停止候补轮询；已抢占的 GPU 仍在保留中，请点击「立即使用」或「立即归还」',
+        warning: '不会静默终止已抢占的 GPU 实例。',
+        overview,
+      }
+    }
+
+    this.waitlistGeneration++
+    this.clearWaitlistAutoReleaseTimer()
+    this.updateWaitlist({
+      status: 'idle',
+      currentTarget: null,
+      nextAttemptAt: null,
+      lastError: null,
+      lastMessage: '已停止 GPU 预约候补',
+    })
+    const overview = await this.getOverview({ forceRefresh: false })
+    return {
+      ok: true,
+      message: '已停止 GPU 预约候补',
+      overview,
+    }
+  }
+
+  async acknowledgeWaitlist(): Promise<ActionResponse> {
+    if (this.waitlist.status === 'acknowledged') {
+      const overview = await this.getOverview({ forceRefresh: false })
+      return {
+        ok: true,
+        message: '已确认保留当前 GPU 运行时',
+        overview,
+      }
+    }
+    if (this.waitlist.status !== 'claimed') {
+      throw classifyColabError(
+        new Error('当前没有待确认的候补抢占资源'),
+        { defaultLayer: 'runtime_allocation', source: 'host_manager' },
+      )
+    }
+
+    this.clearWaitlistPolling()
+    this.clearWaitlistAutoReleaseTimer()
+    const label = this.waitlist.claimedTarget
+      ? `${this.waitlist.claimedTarget}${this.waitlist.claimedSessionName ? ` (${this.waitlist.claimedSessionName})` : ''}`
+      : (this.waitlist.claimedSessionName ?? 'GPU')
+
+    this.updateWaitlist({
+      status: 'acknowledged',
+      currentTarget: null,
+      nextAttemptAt: null,
+      autoReleaseAt: null,
+      lastError: null,
+      lastMessage: `已确认使用 ${label}，已取消自动归还倒计时并保持连接`,
+    })
+
+    const overview = await this.getOverview({ forceRefresh: true })
+    return {
+      ok: true,
+      message: `已确认保留 ${label}，自动归还倒计时已取消`,
+      target: this.waitlist.claimedSessionName ?? undefined,
+      overview,
+    }
+  }
+
+  async releaseWaitlist(): Promise<ActionResponse> {
+    this.waitlistGeneration++
+    this.clearWaitlistPolling()
+    this.clearWaitlistAutoReleaseTimer()
+
+    const sessionName = this.waitlist.claimedSessionName
+    const endpoint = this.waitlist.claimedEndpoint
+    const targetToTerminate = sessionName ?? endpoint
+    const wasClaimed = this.waitlist.status === 'claimed' || this.waitlist.status === 'acknowledged'
+
+    if (wasClaimed && targetToTerminate) {
+      await this.terminateRuntime({ target: targetToTerminate, confirmed: true })
+    }
+
+    this.updateWaitlist({
+      status: 'idle',
+      startedAt: null,
+      lastAttemptAt: null,
+      nextAttemptAt: null,
+      attemptCount: 0,
+      currentTarget: null,
+      claimedTarget: null,
+      claimedSessionName: null,
+      claimedEndpoint: null,
+      claimedAt: null,
+      autoReleaseAt: null,
+      lastError: null,
+      lastMessage: wasClaimed && targetToTerminate
+        ? `已归还并释放 ${targetToTerminate}，候补已重置`
+        : '候补状态已重置',
+    })
+
+    const overview = await this.getOverview({ forceRefresh: true })
+    return {
+      ok: true,
+      message: wasClaimed && targetToTerminate
+        ? `已终止并归还候补抢占的 GPU（${targetToTerminate}），停止计费`
+        : '已重置候补状态',
+      target: targetToTerminate ?? undefined,
+      overview,
+    }
+  }
+
   private activeProvider(): ColabProvider {
     return this.mockProvider ?? this.liveProvider
   }
@@ -370,6 +1007,10 @@ export class ColabManagerHost {
     if (scenario !== null && !this.allowMockMode) {
       throw new Error('Mock 测试模式未启用（生产构建默认关闭，需通过配置或 DSH_COLAB_ALLOW_MOCK=1 显式启用）')
     }
+    this.waitlistGeneration++
+    this.clearWaitlistPolling()
+    this.clearWaitlistAutoReleaseTimer()
+    this.waitlist = createIdleWaitlistState()
     this.lastError = null
     this.lastOverviewCache = null
     this.lastWhoamiAt = 0
@@ -818,6 +1459,7 @@ export class ColabManagerHost {
           lastError: this.lastError,
           settings,
           availabilityProbe: this.buildProbeState(account.accountKey ?? null),
+          waitlist: this.getWaitlistState(),
         }
         this.lastOverviewCache = result
         return result
@@ -1144,6 +1786,29 @@ export class ColabManagerHost {
       if (attached && (attached.target === target || attached.endpoint === target)) {
         this.store.setAttachedRuntime(currentKey, null)
       }
+      if (
+        (this.waitlist.status === 'claimed' || this.waitlist.status === 'acknowledged')
+        && (target === this.waitlist.claimedSessionName || target === this.waitlist.claimedEndpoint)
+      ) {
+        this.waitlistGeneration++
+        this.clearWaitlistPolling()
+        this.clearWaitlistAutoReleaseTimer()
+        this.updateWaitlist({
+          status: 'idle',
+          startedAt: null,
+          lastAttemptAt: null,
+          nextAttemptAt: null,
+          attemptCount: 0,
+          currentTarget: null,
+          claimedTarget: null,
+          claimedSessionName: null,
+          claimedEndpoint: null,
+          claimedAt: null,
+          autoReleaseAt: null,
+          lastError: null,
+          lastMessage: `已终止并释放 ${target}，候补已重置`,
+        })
+      }
       this.setRuntimeState('TERMINATED')
       const overview = await this.getOverview({ forceRefresh: true, signal })
       return {
@@ -1265,6 +1930,10 @@ export class ColabManagerHost {
     this.lastOverviewCache = null
     this.recentCapacityLimitedGpus.clear()
     this.stopAvailabilityProbe()
+    this.waitlistGeneration++
+    this.clearWaitlistPolling()
+    this.clearWaitlistAutoReleaseTimer()
+    this.waitlist = createIdleWaitlistState()
     this.store.clearAccountCache(prevKey)
     this.store.clearDiagnostics()
     this.cachedAccountKey = null
@@ -1316,6 +1985,9 @@ export class ColabManagerHost {
     this.probeAbortController?.abort()
     this.probeAbortController = null
     this.probeRunning = false
+    this.waitlistGeneration++
+    this.clearWaitlistPolling()
+    this.clearWaitlistAutoReleaseTimer()
     this.liveProvider.dispose()
     this.mockProvider?.dispose()
     this.busyOps.clear()

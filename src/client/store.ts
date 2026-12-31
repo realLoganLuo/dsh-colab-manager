@@ -6,7 +6,26 @@
  */
 import { useEffect, useState } from 'react'
 import { deriveConnectionBadge, type StatusBarBadgeKind } from '../shared/state-machine.js'
-import type { OverviewResponse } from '../shared/types.js'
+import type { OverviewResponse, WaitlistState } from '../shared/types.js'
+
+const INITIAL_WAITLIST: WaitlistState = {
+  status: 'idle',
+  targets: [],
+  intervalMinutes: 5,
+  autoReleaseMinutes: 20,
+  startedAt: null,
+  lastAttemptAt: null,
+  nextAttemptAt: null,
+  attemptCount: 0,
+  currentTarget: null,
+  claimedTarget: null,
+  claimedSessionName: null,
+  claimedEndpoint: null,
+  claimedAt: null,
+  autoReleaseAt: null,
+  lastMessage: null,
+  lastError: null,
+}
 
 export interface SharedClientSummary {
   readonly initialized: boolean
@@ -22,6 +41,7 @@ export interface SharedClientSummary {
   readonly languageOverride: 'auto' | 'zh-CN' | 'en-US'
   readonly isMock: boolean
   readonly lastErrorTitle: string | null
+  readonly waitlist: WaitlistState
 }
 
 const INITIAL_SUMMARY: SharedClientSummary = {
@@ -38,6 +58,7 @@ const INITIAL_SUMMARY: SharedClientSummary = {
   languageOverride: 'auto',
   isMock: false,
   lastErrorTitle: null,
+  waitlist: INITIAL_WAITLIST,
 }
 
 export function createSummaryStore() {
@@ -85,6 +106,7 @@ export function createSummaryStore() {
         languageOverride: overview.settings.language,
         isMock: overview.mode === 'mock',
         lastErrorTitle: overview.lastError?.title ?? null,
+        waitlist: overview.waitlist ?? INITIAL_WAITLIST,
       }
       notify()
     },
