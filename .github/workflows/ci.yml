@@ -17,4 +17,4 @@ jobs:
       - name: Build, check, test, and audit bundle
         run: npm run verify
       - name: Pack release tarball
-        run: npm run pack:release
+        run: mkdir -p dist && npm run pack:release
