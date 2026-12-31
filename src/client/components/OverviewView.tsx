@@ -171,11 +171,14 @@ export function OverviewView(props: {
     ) {
       if (selectedProbe.status === 'available') {
         displayState = 'AVAILABLE'
-        displayNote = `${formatProbeTime(selectedProbe.checkedAt)} 实测有资源，可直接申请`
+        displayNote = t('gpu.probeNoteAvailable', { time: formatProbeTime(selectedProbe.checkedAt) })
       } else if (selectedProbe.status === 'no_capacity') {
         displayState = 'NO_CAPACITY'
         const codeLabel = selectedProbe.httpStatus ? ` (HTTP ${selectedProbe.httpStatus})` : ''
-        displayNote = `${formatProbeTime(selectedProbe.checkedAt)} 实测无容量${codeLabel}，可稍后重试或改选其他卡`
+        displayNote = t('gpu.probeNoteNoCapacity', {
+          time: formatProbeTime(selectedProbe.checkedAt),
+          code: codeLabel,
+        })
       }
     }
 
@@ -233,14 +236,23 @@ export function OverviewView(props: {
           <div className="dcm-row-tight">
             {stdProbe && (
               <span className={probeTagClass(stdProbe.status)} title={stdProbe.summary}>
-                {accel.highMemOnly ? '' : '标准版：'}
-                {stdProbe.status === 'available' ? '有资源' : stdProbe.status === 'no_capacity' ? '暂无资源' : '异常'}
+                {accel.highMemOnly ? '' : t('gpu.probeStdPrefix')}
+                {stdProbe.status === 'available'
+                  ? t('gpu.probeStatusAvailable')
+                  : stdProbe.status === 'no_capacity'
+                    ? t('gpu.probeStatusNoCapacity')
+                    : t('gpu.probeStatusError')}
                 {' '}({formatProbeTime(stdProbe.checkedAt)})
               </span>
             )}
             {hmProbe && (
               <span className={probeTagClass(hmProbe.status)} title={hmProbe.summary}>
-                高内存：{hmProbe.status === 'available' ? '有资源' : hmProbe.status === 'no_capacity' ? '暂无资源' : '异常'}
+                {t('gpu.probeHmPrefix')}
+                {hmProbe.status === 'available'
+                  ? t('gpu.probeStatusAvailable')
+                  : hmProbe.status === 'no_capacity'
+                    ? t('gpu.probeStatusNoCapacity')
+                    : t('gpu.probeStatusError')}
                 {' '}({formatProbeTime(hmProbe.checkedAt)})
               </span>
             )}
@@ -687,13 +699,16 @@ export function OverviewView(props: {
             </span>
             {data.availabilityProbe.lastCompletedAt && (
               <span className="dcm-hint">
-                上次检测 {formatProbeTime(data.availabilityProbe.lastCompletedAt)}
+                {t('gpu.probeLastChecked', { time: formatProbeTime(data.availabilityProbe.lastCompletedAt) })}
               </span>
             )}
           </div>
           {!data.availabilityProbe.running && data.availabilityProbe.nextScheduledAt && data.settings.availabilityProbe.enabled && (
             <span className="dcm-hint">
-              检测目标：{data.settings.availabilityProbe.targets.join(' / ')} · 下次约 {formatProbeTime(data.availabilityProbe.nextScheduledAt)}
+              {t('gpu.probeTargetsNext', {
+                targets: data.settings.availabilityProbe.targets.join(' / '),
+                time: formatProbeTime(data.availabilityProbe.nextScheduledAt),
+              })}
             </span>
           )}
         </div>

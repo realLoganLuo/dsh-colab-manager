@@ -8,39 +8,28 @@
 import type { ReactNode } from 'react'
 import { formatElapsedClock } from '../../shared/estimator.js'
 import type {
-  DiagnosticLayer,
   LayerHealthSummary,
   RuntimeSession,
   SessionsDiagnosticsResponse,
 } from '../../shared/types.js'
 import { formatOwnText } from '../field-display.js'
 import { ExternalLinkIcon } from '../icons.js'
+import type { LocaleKey } from '../locales.js'
 import { DiagnosticCard } from './DiagnosticCard.js'
 import type { Translate } from './Dialogs.js'
 
-const LAYER_LABELS: Readonly<Record<DiagnosticLayer, string>> = {
-  google_auth: '1. Google 身份认证',
-  account_quota: '2. Google 账户额度',
-  runtime_allocation: '3. Runtime 分配层',
-  gpu_runtime: '4. GPU 运行时层',
-  local_client: '5. 本地客户端连接',
-  model_loading: '6. 模型引导加载层',
-  model_inference: '7. 模型推理代理层',
-  dsh_provider_config: '8. DSH Provider 配置',
-}
-
-function layerStatusTag(status: LayerHealthSummary['status']): { cls: string; label: string } {
+function layerStatusTag(status: LayerHealthSummary['status'], t: Translate): { cls: string; label: string } {
   switch (status) {
     case 'ok':
-      return { cls: 'dcm-tag dcm-tag-success', label: '正常' }
+      return { cls: 'dcm-tag dcm-tag-success', label: t('layer.status.ok') }
     case 'warning':
-      return { cls: 'dcm-tag dcm-tag-warn', label: '注意' }
+      return { cls: 'dcm-tag dcm-tag-warn', label: t('layer.status.warning') }
     case 'error':
-      return { cls: 'dcm-tag dcm-tag-danger', label: '异常' }
+      return { cls: 'dcm-tag dcm-tag-danger', label: t('layer.status.error') }
     case 'not_applicable':
-      return { cls: 'dcm-tag', label: '未启用' }
+      return { cls: 'dcm-tag', label: t('layer.status.not_applicable') }
     default:
-      return { cls: 'dcm-tag', label: '未知/空闲' }
+      return { cls: 'dcm-tag', label: t('layer.status.unknown') }
   }
 }
 
@@ -212,10 +201,11 @@ export function SessionsDiagnosticsView(props: {
         <div className="dcm-surface" data-testid="diagnostic-layers">
           <div className="dcm-kv-list">
             {data.layers.map((item) => {
-              const badge = layerStatusTag(item.status)
+              const badge = layerStatusTag(item.status, t)
+              const labelKey = `layer.${item.layer}` as LocaleKey
               return (
                 <div key={item.layer} className="dcm-kv">
-                  <span className="dcm-kv-k">{LAYER_LABELS[item.layer]}</span>
+                  <span className="dcm-kv-k">{t(labelKey)}</span>
                   <span className="dcm-kv-v">
                     <span className={badge.cls} style={{ marginRight: 6 }}>{badge.label}</span>
                     {item.summary}

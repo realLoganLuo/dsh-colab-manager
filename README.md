@@ -10,6 +10,11 @@ A native, open-source **Google Colab GPU Resource Manager** plugin for [DeepSeek
 
 Check remaining **Compute Units**, see which GPUs actually have **live capacity** via on-demand or scheduled probing, allocate/connect/release runtimes safely, monitor GPU telemetry, and pinpoint 8-layer Colab / model proxy failures — right inside the DSH right sidebar.
 
+<p align="center">
+  <img src="docs/images/hero-overview-en.png" alt="DSH Colab Manager overview, dual-shape GPU availability badges, live telemetry, sidebar entry, and bottom status pill" width="100%" />
+</p>
+<p align="center"><sub>Real UI screenshots rendered with sanitized demo data (<code>v0.1.0</code>).</sub></p>
+
 ---
 
 ## Key Features
@@ -78,6 +83,47 @@ npm run pack:release
 4. Click **Check Availability** (or **Probe** on any card) to see which GPUs currently have capacity, then click **Allocate & Connect** on an **Available** card.
 
 > Upgrading later? Run `dsh plugin --profile desktop remove dsh-colab-manager` before `add` to avoid stale pnpm tarball caching. See [docs/INSTALLATION.md](docs/INSTALLATION.md) for details.
+
+---
+
+## Simple Visual Tutorial (4 Steps)
+
+### Step 1 · Check Compute Units & Real GPU Capacity
+
+Open **Colab Manager** from the right sidebar (**Start** view → below **Browser**) or click the bottom status pill inside any conversation. You immediately see your live **Compute Units** balance, burn rate, and each GPU card's real probed status (see screenshot at the top):
+
+- **Green `Available`**: Verified stock right now (any probe VM is automatically released right after checking).
+- **Amber `No Capacity`**: Google Colab returned `HTTP 503` / `412`; retry later or choose another card.
+- **Dual-shape cards (`A100`)**: Show separate **Standard (40 GB)** and **High-RAM (80 GB)** probe badges inline.
+
+### Step 2 · One-Click Allocate & Connect
+
+Click **Allocate & Connect** on any **Available** card. The confirmation modal shows only GPU, VRAM, High-RAM shape, and the billing reminder — session names (`dsh-cm-<gpu>-xxxx`) are generated automatically. If capacity runs out mid-request, hidden CLI retries are disabled so `HTTP 503` returns in ~30–40s instead of hanging for minutes.
+
+<p align="center">
+  <img src="docs/images/create-modal-en.png" alt="Confirm New Colab Runtime modal with zero manual fields" width="440" />
+</p>
+
+### Step 3 · Monitor GPU Telemetry, Release Safely & Diagnose Issues
+
+Once connected, open **Overview & GPUs** for live read-only telemetry (VRAM, GPU %, temperature/power, CPU/RAM/Disk, uptime) or switch to **Sessions & Diagnostics** for the **8-layer health matrix** and redacted `HTTP 503` / `502` error cards:
+
+> [!IMPORTANT]
+> **Disconnect** only detaches the local plugin client — the remote VM **keeps billing**. Click **Terminate & Release** (with destructive confirmation) to stop billing immediately.
+
+<p align="center">
+  <img src="docs/images/diagnostics-en.png" alt="Sessions, 8-layer connection diagnostics, and redacted HTTP 503 error card" width="460" />
+</p>
+
+### Step 4 · Turn On Scheduled Background Probing (Optional)
+
+Go to **Settings → Scheduled GPU Availability Probe**, enable background checks, pick **`10 / 15 / 30 / 60 min`**, check the GPUs you actually use (for example `G4`, `A100 High-RAM`, `A100 Standard`), and click **Save Settings**. Probes skip automatically whenever a runtime is already running or unauthenticated, and release any allocated test VM immediately.
+
+<p align="center">
+  <img src="docs/images/settings-probe-en.png" alt="Scheduled GPU Availability Probe settings" width="460" />
+</p>
+
+For more details (offline manual estimator mode, connecting existing external sessions, switching GPUs), see [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 
 ---
 

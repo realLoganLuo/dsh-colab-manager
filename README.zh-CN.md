@@ -10,6 +10,11 @@
 
 让你在 DSH 右侧边栏里几秒钟看清：**剩余 Compute Units**、**当前哪些显卡真的有资源**（支持手动与定时探测）、**预计可用时长**、**安全申请/断开/释放 Runtime**、**只读 GPU 监控**，并分层诊断 Colab 与本地模型代理故障。
 
+<p align="center">
+  <img src="docs/images/hero-overview-zh.png" alt="DSH Colab Manager 概览、双规格 GPU 实测徽章、实时监控、侧边栏入口与底部状态胶囊" width="100%" />
+</p>
+<p align="center"><sub>真实插件界面截图，使用脱敏演示数据渲染（<code>v0.1.0</code>）。</sub></p>
+
 ---
 
 ## 核心功能
@@ -79,6 +84,47 @@ npm run pack:release
 
 > [!TIP]
 > 升级本地同名 `.tgz` 包时，建议先执行 `dsh plugin --profile desktop remove dsh-colab-manager` 再 `add`，避免 pnpm 复用旧包缓存。完整步骤见 [docs/INSTALLATION.zh-CN.md](docs/INSTALLATION.zh-CN.md)。
+
+---
+
+## 简单图文使用教程（4 步上手）
+
+### 第 1 步 · 看清额度与哪张卡真的有货
+
+在任意会话的右侧边栏（**开始**视图 → **浏览器**下方）打开 **Colab 资源管理**，或直接点击对话输入框上方的底部状态胶囊。打开即可看到实时 **Compute Units** 余额、消耗速率与每张卡的实测库存状态（见上方总览截图）：
+
+- **绿色「有资源」**：刚刚实测有库存，可直接申请（探测成功后已自动释放测试实例）。
+- **黄色「暂无资源」**：Google Colab 返回 `HTTP 503` / `412`，可稍后再试或改选其他卡。
+- **双规格卡（`A100`）**：卡片内同时显示 **标准版（40GB）** 与 **高内存（80GB）** 各自的实测状态标签。
+
+### 第 2 步 · 一键申请并连接（免填会话名）
+
+在显示「**有资源**」的显卡卡片上点击「**申请并连接**」。确认弹窗只展示 GPU、显存、高内存规格与扣费提示，会话名（`dsh-cm-<gpu>-xxxx`）自动生成。遇到无容量时已关闭 CLI 隐式重试，约 30–40 秒直接返回「暂无资源」，不再长时间卡顿。
+
+<p align="center">
+  <img src="docs/images/create-modal-zh.png" alt="确认创建新 Colab Runtime 弹窗（无需手填会话名）" width="440" />
+</p>
+
+### 第 3 步 · 看监控、安全释放与分层排障
+
+连接成功后，在「**概览与 GPU**」可查看只读监控（显存、GPU 利用率、温度/功耗、CPU/内存/磁盘、运行时长）；切换到「**会话与诊断**」可查看 **8 层健康状态矩阵** 与脱敏后的 `HTTP 503` / `502` 诊断卡片：
+
+> [!IMPORTANT]
+> **断开连接**仅断开本插件客户端，云端 VM **仍在继续计费**；停止使用请务必点击「**终止并释放**」（会弹出二次危险确认框）立即停止计费。
+
+<p align="center">
+  <img src="docs/images/diagnostics-zh.png" alt="云端活跃会话、8 层健康诊断与 HTTP 503 脱敏诊断卡片" width="460" />
+</p>
+
+### 第 4 步 · 开启后台定时测库存（推荐）
+
+切换到「**设置 → GPU 可用性定时检测**」，勾选启用、选择间隔（**`10 / 15 / 30 / 60 分钟`**），勾上你常用的卡（例如 `G4`、`A100 高内存`、`A100 标准版`）并点击「**保存设置**」。未登录、已有运行中实例或有并发操作时会自动跳过，探测成功后也会立即释放测试 VM，不保留计费实例。
+
+<p align="center">
+  <img src="docs/images/settings-probe-zh.png" alt="GPU 可用性定时检测设置页" width="460" />
+</p>
+
+更多进阶用法（离线手动估算模式、连接外部会话、切换 GPU）请查看 [docs/USER_GUIDE.zh-CN.md](docs/USER_GUIDE.zh-CN.md)。
 
 ---
 

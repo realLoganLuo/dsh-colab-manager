@@ -11,10 +11,10 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { PluginSettings } from '../../shared/types.js'
 import type { Translate } from './Dialogs.js'
 
-const PROBE_TARGET_OPTIONS: ReadonlyArray<{ readonly key: string; readonly label: string }> = [
+const PROBE_TARGET_OPTIONS: ReadonlyArray<{ readonly key: string; readonly label?: string; readonly labelKey?: 'settings.probeTargetA100Hm' | 'settings.probeTargetA100Std' }> = [
   { key: 'G4', label: 'G4 (RTX PRO 6000 · 96GB)' },
-  { key: 'A100:hm', label: 'A100 高内存 (80GB)' },
-  { key: 'A100', label: 'A100 标准版 (40GB)' },
+  { key: 'A100:hm', labelKey: 'settings.probeTargetA100Hm' },
+  { key: 'A100', labelKey: 'settings.probeTargetA100Std' },
   { key: 'H100', label: 'H100 (80GB)' },
   { key: 'L4', label: 'L4 (24GB)' },
   { key: 'T4', label: 'T4 (16GB)' },
@@ -311,10 +311,10 @@ export function SettingsView(props: {
               })
             }
           >
-            <option value="10">10 分钟</option>
-            <option value="15">15 分钟</option>
-            <option value="30">30 分钟</option>
-            <option value="60">60 分钟</option>
+            <option value="10">{t('settings.probeMinutes', { min: 10 })}</option>
+            <option value="15">{t('settings.probeMinutes', { min: 15 })}</option>
+            <option value="30">{t('settings.probeMinutes', { min: 30 })}</option>
+            <option value="60">{t('settings.probeMinutes', { min: 60 })}</option>
           </select>
         </div>
         <div className="dcm-field">
@@ -327,7 +327,7 @@ export function SettingsView(props: {
                   checked={draft.availabilityProbe.targets.includes(opt.key)}
                   onChange={() => toggleProbeTarget(opt.key)}
                 />
-                <span>{opt.label}</span>
+                <span>{opt.labelKey ? t(opt.labelKey) : opt.label}</span>
               </label>
             ))}
           </div>

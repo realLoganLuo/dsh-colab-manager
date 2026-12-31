@@ -8,6 +8,10 @@
 - **Bottom Status Bar Pill**: Shown in the composer dock (`conversation.input.dock`) inside active conversations. Hover to inspect balance/rate/GPU; click to open the panel. You can toggle it off in **Settings**.
 - **Command / Shortcut**: Registered as `colab.manager.open` (`Open Colab Manager`).
 
+<p align="center">
+  <img src="images/hero-overview-en.png" alt="Overview, GPU availability probing, live telemetry, sidebar entry card, and bottom status pill" width="100%" />
+</p>
+
 ## 2. Understanding Account, Compute Units & Data Provenance
 
 Every metric displays an honest provenance tag so you always know where a number came from:
@@ -46,6 +50,10 @@ Safety rules for scheduled probing:
 - Automatically **skips** whenever any cloud runtime is already active, unauthenticated, or another operation is in progress.
 - Probe results stay cached per account for **30 minutes** so you can spot green **Available** cards at a glance.
 
+<p align="center">
+  <img src="images/settings-probe-en.png" alt="Scheduled GPU Availability Probe settings" width="460" />
+</p>
+
 ## 4. Runtime Lifecycle Operations
 
 | Action | What It Does | Billing Impact |
@@ -57,10 +65,18 @@ Safety rules for scheduled probing:
 | **Switch GPU** | Opens a risk-check modal letting you choose whether to terminate the previous runtime. Never silently kills an existing VM. | Depends on whether previous runtime is released. |
 | **Terminate & Release** | Opens a destructive confirmation modal displaying GPU, Runtime ID, Endpoint, uptime, and `BUSY`/external warnings. Calls `colab stop`. | **Stops billing immediately.** |
 
+<p align="center">
+  <img src="images/create-modal-en.png" alt="Confirm New Colab Runtime modal" width="440" />
+</p>
+
 ## 5. Read-Only GPU Monitoring & 8-Layer Diagnostics
 
 - **Sample Metrics**: Click **Sample Metrics** on an attached, `IDLE` managed runtime to inspect VRAM usage, GPU utilization, temperature/power, CPU/RAM/Disk, uptime, and latency. Skipped on `BUSY` or external/orphan sessions so active workloads are never disturbed.
 - **Sessions & Diagnostics Tab**: Dynamically fetches active cloud sessions (labeling **Plugin Managed** vs. **External Session** vs. **External Orphan**), optional read-only local model proxy logs (e.g., `colab-qwen4`), an **8-layer health matrix**, redacted error cards with **Copy Redacted Log**, and quick links to official Colab pages.
+
+<p align="center">
+  <img src="images/diagnostics-en.png" alt="Active sessions, 8-layer diagnostics, and HTTP 503 redacted error card" width="460" />
+</p>
 
 ## 6. Offline / Manual Estimator Mode
 
