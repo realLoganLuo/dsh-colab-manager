@@ -3,8 +3,10 @@
  * Works identically on Electron Desktop (IPC bridge) and Web HTTP.
  */
 import type {
+  AcceleratorResource,
   ActionResponse,
   ApiEnvelope,
+  AvailabilityProbeState,
   CreateRuntimeInput,
   DiagnosticError,
   GpuMetricsSnapshot,
@@ -121,6 +123,27 @@ export function apiClearCache(): Promise<{ readonly cleared: true }> {
 
 export function apiClearDiagnostics(): Promise<{ readonly cleared: true }> {
   return callRoute<{ readonly cleared: true }>('api/dsh-colab-manager/diagnostics/clear', {})
+}
+
+export function apiProbeAvailability(
+  targets?: readonly string[],
+  signal?: AbortSignal,
+): Promise<{ readonly started: boolean; readonly state: AvailabilityProbeState }> {
+  return callRoute(
+    'api/dsh-colab-manager/availability/probe',
+    targets && targets.length > 0 ? { targets: [...targets] } : {},
+    signal,
+  )
+}
+
+export function apiStopAvailabilityProbe(): Promise<{ readonly stopped: boolean; readonly state: AvailabilityProbeState }> {
+  return callRoute('api/dsh-colab-manager/availability/stop', {})
+}
+
+export function apiGetAvailabilityStatus(
+  signal?: AbortSignal,
+): Promise<{ readonly state: AvailabilityProbeState; readonly accelerators: readonly AcceleratorResource[] }> {
+  return callRoute('api/dsh-colab-manager/availability/status', {}, signal)
 }
 
 export function apiSetMockScenario(scenario: MockScenarioId | null): Promise<{ readonly mode: 'live' | 'mock'; readonly scenario: MockScenarioId | null }> {

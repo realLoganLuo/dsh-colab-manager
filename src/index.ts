@@ -229,6 +229,22 @@ export function apply(ctx: CordisContextLike, config: ColabManagerPluginConfig =
       return jsonOk(manager.clearDiagnostics())
     })
 
+    mount('/api/dsh-colab-manager/availability/probe', ['POST'], async (request) => {
+      const body = await readJsonBody(request)
+      const targets = Array.isArray(body.targets)
+        ? body.targets.filter((x): x is string => typeof x === 'string')
+        : undefined
+      return jsonOk(manager.startAvailabilityProbe(targets))
+    })
+
+    mount('/api/dsh-colab-manager/availability/stop', ['POST'], async () => {
+      return jsonOk(manager.stopAvailabilityProbe())
+    })
+
+    mount('/api/dsh-colab-manager/availability/status', ['GET', 'POST'], async () => {
+      return jsonOk(manager.getAvailabilityProbeStatus())
+    })
+
     mount('/api/dsh-colab-manager/mock/scenario', ['POST'], async (request) => {
       const body = await readJsonBody(request)
       const scenario = body.scenario === null ? null : (typeof body.scenario === 'string' ? body.scenario as MockScenarioId : null)

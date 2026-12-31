@@ -16,26 +16,26 @@
 - **严格隐私脱敏红线**：所有截图严禁暴露完整邮箱、OAuth Token、Refresh Token、API Key 或无关私人聊天记录；不要读取或导出用户私人凭据。
 
 ## 二、当前项目与实机环境信息（已核实）
-- **项目仓库路径**：`/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager`
+- **项目仓库路径**：`<repo-root>`
 - **插件包名与版本**：`dsh-colab-manager@0.1.0`（中文入口名：`Colab 资源管理`）
-- **安装包路径**：`/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/dist/dsh-colab-manager-0.1.0.tgz`
-- **目标宿主应用**：`/Applications/DeepSeek Harness.app`（版本 `0.4.0-rc.1`）
-- **已安装 Profile 路径**：`/Users/Admin/.dsh/profiles/desktop/node_modules/dsh-colab-manager`
+- **安装包路径**：`<repo-root>/dist/dsh-colab-manager-0.1.0.tgz`
+- **目标宿主应用**：`/Applications/DeepSeek Harness.app`（版本 `0.4.0-rc.1+`）
+- **已安装 Profile 路径**：`~/.dsh/profiles/desktop/node_modules/dsh-colab-manager`
 - **官方 DSH CLI**：`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`
-- **官方 Colab CLI**：`/Users/Admin/.local/bin/colab`（`google-colab-cli 0.8.1`）
+- **官方 Colab CLI**：`~/.local/bin/colab`（`google-colab-cli 0.8.1`）
 - **验收产物输出路径**：
-  - 脱敏截图目录：`/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/docs/acceptance/screenshots/`
-  - 验收报告：`/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/docs/acceptance/ACCEPTANCE_REPORT.md`
-  - 机器可读结果：`/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/docs/acceptance/acceptance-result.json`
+  - 脱敏截图目录：`<repo-root>/docs/acceptance/screenshots/`
+  - 验收报告：`<repo-root>/docs/acceptance/ACCEPTANCE_REPORT.md`
+  - 机器可读结果：`<repo-root>/docs/acceptance/acceptance-result.json`
 
 ## 三、验收前必须先阅读的项目文件
-1. `/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/AGENTS.md`
-2. `/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/README.zh-CN.md`
-3. `/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/docs/FEASIBILITY.md`
-4. `/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/docs/KNOWN_LIMITATIONS.md`
-5. `/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/docs/TEST_ENVIRONMENT.md`
-6. `/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/docs/ACCEPTANCE_CHECKLIST.md`
-7. `/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/docs/ACCEPTANCE_REPORT_TEMPLATE.md`
+1. `<repo-root>/AGENTS.md`
+2. `<repo-root>/README.zh-CN.md`
+3. `<repo-root>/docs/FEASIBILITY.md`
+4. `<repo-root>/docs/KNOWN_LIMITATIONS.md`
+5. `<repo-root>/docs/TEST_ENVIRONMENT.md`
+6. `<repo-root>/docs/ACCEPTANCE_CHECKLIST.md`
+7. `<repo-root>/docs/ACCEPTANCE_REPORT_TEMPLATE.md`
 
 ## 四、已实现核心能力与已知官方边界
 - **已实现**：
@@ -62,7 +62,7 @@
 7. **J & K. 设置、持久化与回归**：切换到「设置」Tab，测试关闭/开启底部状态栏胶囊、中英文切换并保存；重启 DSH（在确认无未保存工作前提下）验证设置持久化、无重复入口；验证原有功能（新建会话、工作区文件、上下文、新建终端、浏览器、更多工具、模型选择）无回归。
 
 ## 六、截图证据要求
-将脱敏截图保存至 `/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/docs/acceptance/screenshots/`（仅保存实际完成的截图）：
+将脱敏截图保存至 `<repo-root>/docs/acceptance/screenshots/`（仅保存实际完成的截图）：
 - `01-plugin-entry.png`（右侧边栏入口位置：浏览器下方、更多工具上方）
 - `02-main-panel.png`（主面板整体视图）
 - `03-account-quota.png`（账户脱敏邮箱与实时额度卡片）
@@ -76,7 +76,7 @@
 
 ## 七、输出验收报告
 严格按照 `docs/ACCEPTANCE_REPORT_TEMPLATE.md` 生成：
-1. `/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/docs/acceptance/ACCEPTANCE_REPORT.md`
-2. `/Users/Admin/.gemini/antigravity/scratch/dsh-colab-manager/docs/acceptance/acceptance-result.json`
+1. `<repo-root>/docs/acceptance/ACCEPTANCE_REPORT.md`
+2. `<repo-root>/docs/acceptance/acceptance-result.json`
 
 每条测试项必须真实标注状态（`PASS`/`FAIL`/`BLOCKED`/`NOT_TESTED`/`NOT_APPLICABLE`）和测试方式（`REAL_DESKTOP`/`REAL_ACCOUNT`/`MOCK`/`AUTOMATED`/`MANUAL_REVIEW`），所有发现的问题按 `P0/P1/P2/P3` 给出完整复现步骤与截图证据，最后给出明确的验收结论（`PASS` / `PASS_WITH_LIMITATIONS` / `FAIL` / `BLOCKED`）。完成后不要修改源码，将报告交回 Antigravity 进入修复复验闭环。

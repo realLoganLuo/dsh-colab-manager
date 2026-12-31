@@ -34,9 +34,8 @@ export function CreateRuntimeModal(props: {
   readonly busy: boolean
   readonly t: Translate
   readonly onCancel: () => void
-  readonly onConfirm: (sessionName: string) => void
+  readonly onConfirm: () => void
 }): ReactNode {
-  const [sessionName, setSessionName] = useState('')
   const elapsedSec = useBusySeconds(props.busy)
   const { accelerator, highMem, busy, t } = props
 
@@ -47,7 +46,7 @@ export function CreateRuntimeModal(props: {
           <AlertIcon size={16} />
           <span>{t('modal.create.title')}</span>
         </div>
-        <div className="dcm-banner dcg-warn dcm-banner-warn">
+        <div className="dcm-banner dcm-banner-warn">
           <span>{t('modal.create.warning')}</span>
         </div>
         <div className="dcm-kv-list">
@@ -63,20 +62,6 @@ export function CreateRuntimeModal(props: {
             <span className="dcm-kv-k">{t('gpu.highMem')}</span>
             <span className="dcm-kv-v">{accelerator.highMemOnly ? t('gpu.highMemOnly') : (highMem ? 'High-RAM' : 'Standard')}</span>
           </div>
-        </div>
-        <div className="dcm-field">
-          <label className="dcm-field-label" htmlFor="dcm-create-session-name">
-            {t('modal.create.sessionNameLabel')}
-          </label>
-          <input
-            id="dcm-create-session-name"
-            type="text"
-            className="dcm-input"
-            value={sessionName}
-            disabled={busy}
-            placeholder={`dsh-cm-${accelerator.code.toLowerCase()}-...`}
-            onChange={(e) => setSessionName(e.target.value)}
-          />
         </div>
         {busy && (
           <div className="dcm-banner dcm-banner-info" data-testid="create-progress-banner">
@@ -94,7 +79,7 @@ export function CreateRuntimeModal(props: {
             className="dcm-btn dcm-btn-primary"
             disabled={busy}
             data-testid="confirm-create-runtime"
-            onClick={() => props.onConfirm(sessionName.trim())}
+            onClick={() => props.onConfirm()}
           >
             {busy ? `${t('gpu.working')} (${elapsedSec}s)` : t('modal.create.confirm')}
           </button>
@@ -235,6 +220,14 @@ export function SwitchGpuModal(props: {
           />
           <span>{t('modal.switch.releaseOldLabel')}</span>
         </label>
+
+        {busy && (
+          <div className="dcm-banner dcm-banner-info" data-testid="switch-progress-banner">
+            <span>
+              正在向 Google Colab 申请 {targetAccelerator.code}（已等待 {elapsedSec}s，通常需 10–35s；若目标卡容量紧张将自动返回结果，也可点击「取消」中止）
+            </span>
+          </div>
+        )}
 
         <div className="dcm-modal-footer">
           <button type="button" className="dcm-btn" onClick={props.onCancel}>

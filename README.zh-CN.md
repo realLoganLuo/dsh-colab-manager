@@ -1,50 +1,120 @@
 # DSH Colab Manager（Colab 资源管理）
 
-简体中文 | [English](README.md)
+[English](README.md) | **简体中文**
 
-面向 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 的生产级、可公开分发、长期可维护的 **Google Colab GPU 资源管理插件**。
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-%3E%3D%200.2.2--rc.1-4d6bfe)](https://github.com/deepseek-ai/deepseek-harness)
+[![Release](https://img.shields.io/github/v/release/realLoganLuo/dsh-colab-manager)](https://github.com/realLoganLuo/dsh-colab-manager/releases/latest)
 
-让你在 DSH 右侧边栏内几秒钟看清：剩余 Compute Units、可申请 GPU、预计可用时长、当前连接的显卡、GPU 运行监控，并安全执行连接、断开、重连、释放与切换操作，同时分层诊断 Colab 与模型代理连接异常。
+面向 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 的开源、原生 **Google Colab GPU 资源管理插件**。
 
-## 核心特性
+让你在 DSH 右侧边栏里几秒钟看清：**剩余 Compute Units**、**当前哪些显卡真的有资源**（支持手动与定时探测）、**预计可用时长**、**安全申请/断开/释放 Runtime**、**只读 GPU 监控**，并分层诊断 Colab 与本地模型代理故障。
 
-- **原生右侧入口**：通过 DSH 官方 `sidebarRightTabs`（`order: 40`，位于「浏览器」正下方、「更多工具」上方）与 `sidebar.right.tab.guide.entry` 注册，呈现线性 GPU 图标、标题「Colab 资源管理」、副标题「查看算力额度与管理 GPU 连接」及右侧实时连接状态胶囊。
-- **原生视觉体验**：严格使用 DSH `--dsw-*` Design Tokens，自动适配深色/浅色模式、窄面板布局与键盘无障碍操作，禁止使用 Emoji 作为功能图标。
-- **底部状态栏胶囊**：注册到官方多插件槽位 `conversation.input.dock`，支持悬停查看摘要、点击直达面板，并可在插件设置中一键开关。
-- **严格合规与零凭据暴露**：仅通过官方 `google-colab-cli`（系统钥匙串 OAuth2 / ADC）认证；绝不读取浏览器 Cookie、绝不向前端暴露 Token、绝不执行后台防休眠保活、绝不触发未授权 Google Cloud 计费。
-- **诚实的数据口径**：严格标注「官方实时 / 运行时采集 / 本地估算 / 手动输入 / 暂不可获取 / 无字段」，绝不将未知值显示为 `0`，绝不伪造实时库存。
-- **安全的 Runtime 边界**：
-  - **断开连接（Disconnect）**：仅断开本插件客户端附着，不终止云端任务，并明确提醒云端仍在计费。
-  - **终止并释放（Terminate & Release）**：强制二次危险操作确认弹窗，展示 GPU 型号、Runtime ID、运行时长及外部/BUSY 任务风险提示。
-  - **切换 GPU（Switch GPU）**：切换前检查当前任务与旧实例释放选项，禁止静默终止已有 Runtime。
-- **8 层故障诊断体系**：清晰拆分 Google 认证、账户额度、Runtime 分配、GPU 运行时、本地客户端、模型加载、模型推理代理（`HTTP 502`、`Colab bootstrap failed`、`colab_proxy_error`、`RuntimeError: Connection was lost`）与 DSH Provider 配置。
+---
 
-## 快速安装
+## 核心功能
 
-完整安装、升级、卸载与回滚步骤请查阅 [docs/INSTALLATION.md](docs/INSTALLATION.md)。
+- **原生右侧边栏入口**：通过 DSH 官方 `sidebarRightTabs`（`order: 40`，位于「浏览器」正下方、「更多工具」上方）注册，呈现线性 GPU 图标与实时连接状态胶囊。
+- **底部状态栏摘要胶囊**：注册在官方多插件槽位 `conversation.input.dock`（如 `A100 · 02:35:21 · 128.5 CU` / `Colab · 未连接`），点击直达面板，支持在设置中一键开关。
+- **诚实的数据口径**：所有指标明确标注「官方实时 / 运行时采集 / 本地估算 / 手动输入 / 暂不可获取 / 无字段」，绝不把缺失字段伪造为 `0`。
+- **GPU 可用性检测（手动 + 定时自动）**：
+  - 支持一键串行检测目标显卡，或点击单卡「**测库存**」探测实时容量（因 Google 官方无只读库存 API，探测通过单次 `colab new` 执行，**一旦分配成功立刻自动 `colab stop` 释放**）。
+  - 双规格卡（如 **`A100`**）分别展示 **标准版（40GB）** 与 **高内存（80GB）** 的独立实测状态标签。
+  - 可在设置中开启 **后台定时检测**（`10 / 15 / 30 / 60` 分钟），仅在已登录、无活跃云端实例且无并发操作时运行。
+- **无容量秒级直报（`HTTP 503` / `412`）**：申请时关闭 CLI 隐藏退避重试，遇无容量约 30–40 秒立即返回（不再卡 3 分钟误报超时），自动关闭弹窗、滚动展示诊断卡片，并将对应显卡标记为「**暂无资源**」。
+- **安全的 Runtime 生命周期**：
+  - **一键申请并连接**：弹窗仅展示 GPU、显存、高内存规格与扣费提醒，自动生成会话名（`dsh-cm-<gpu>-xxxx`），内置等待秒数进度条与「取消」按钮。
+  - **严格区分「断开」与「终止」**：「断开连接」仅断开本插件附着（明确提醒云端仍在计费）；「终止并释放」强制二次危险确认。
+- **只读监控与 8 层故障诊断**：独立拆分 Google 认证、账户额度、Runtime 分配、GPU 运行时、本地客户端、模型加载、模型推理代理（`HTTP 502`、`colab_proxy_error`、`Connection was lost`）与 DSH Provider 配置。
+- **严格合规与零凭据暴露**：仅走官方 `google-colab-cli` OAuth2（系统钥匙串）/ ADC 认证；不读浏览器 Cookie、不向前端暴露 Token、不做防休眠保活、零遥测、不触发未授权 GCP 计费。
+- **原生主题与中英双语**：严格使用 DSH `--dsw-*` 设计令牌，自适应深色/浅色主题与窄面板，内置 `zh-CN` / `en-US` 一键切换，无 Emoji 图标。
 
-```bash
-"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" plugin --profile desktop add ./dist/dsh-colab-manager-0.1.0.tgz
-```
+---
 
-### 实时数据前置条件
-本机安装官方 `google-colab-cli` 并完成一次 OAuth2 授权：
+## 5 分钟快速上手
+
+### 第一步：安装并登录 `google-colab-cli`
+
+实时额度查询与 GPU 申请依赖 Google 官方命令行工具 `google-colab-cli`：
+
 ```bash
 uv tool install google-colab-cli
+# 或者：pip install google-colab-cli
+
+# 在浏览器中完成一次官方 Google OAuth2 授权
 colab sessions
 ```
-即使尚未安装 `google-colab-cli`，插件仍可正常加载并提供首次使用引导、官方 Colab 网页入口及离线手动估算模式。
 
-## 项目文档
+> 暂未安装 `google-colab-cli`？插件依然可正常打开，提供首次使用引导、官方 Colab 网页快捷入口与「离线手动估算模式」。
 
-- [技术可行性调研与能力矩阵](docs/FEASIBILITY.md)
-- [系统架构设计](docs/ARCHITECTURE.md)
-- [Google 与 DSH 合规说明](docs/COMPLIANCE.md)
-- [安装、卸载与回滚指南](docs/INSTALLATION.md)
-- [开发者构建与测试文档](docs/DEVELOPMENT.md)
-- [故障排查指南](docs/TROUBLESHOOTING.md)
-- [已知限制与边界](docs/KNOWN_LIMITATIONS.md)
-- [Codex Computer Use 实机验收 Prompt](docs/CODEX_ACCEPTANCE_PROMPT.md)
+### 第二步：安装插件到 DeepSeek Harness
+
+**方式 A — 从 GitHub Release 安装（推荐）**
+
+前往 [Releases 页面](https://github.com/realLoganLuo/dsh-colab-manager/releases/latest) 下载 `dsh-colab-manager-0.1.0.tgz`，然后执行：
+
+- **macOS：**
+  ```bash
+  "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" \
+    plugin --profile desktop add ~/Downloads/dsh-colab-manager-0.1.0.tgz
+  ```
+- **Linux / Windows：** 使用对应平台的 `dsh` CLI 执行 `plugin --profile desktop add <tgz路径>`。
+
+**方式 B — 从源码构建安装**
+
+```bash
+git clone https://github.com/realLoganLuo/dsh-colab-manager.git
+cd dsh-colab-manager
+npm run pack:release
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" \
+  plugin --profile desktop add ./dist/dsh-colab-manager-0.1.0.tgz
+```
+
+### 第三步：重启 DeepSeek Harness 并开始使用
+
+1. **彻底退出并重启** DeepSeek Harness。
+2. 打开任意对话会话。
+3. 在右侧边栏「开始」视图中点击 **Colab 资源管理**（位于「浏览器」下方、「更多工具」上方）。
+4. 点击「**检测可用性**」（或单卡的「**测库存**」），看到绿色「**有资源**」后直接点击「**申请并连接**」→「**确认申请并连接**」即可。
+
+> [!TIP]
+> 升级本地同名 `.tgz` 包时，建议先执行 `dsh plugin --profile desktop remove dsh-colab-manager` 再 `add`，避免 pnpm 复用旧包缓存。完整步骤见 [docs/INSTALLATION.zh-CN.md](docs/INSTALLATION.zh-CN.md)。
+
+---
+
+## 支持的显卡参考
+
+| 代号 | 型号 | 显存 | 高内存选项 | 参考速率（本地估算） |
+|---|---|---|---|---|
+| `H100` | NVIDIA H100 (Hopper) | 80 GB HBM3 | 固定高内存 | ~15–20 CU/h |
+| `G4` | NVIDIA RTX PRO 6000 (Blackwell) | 96 GB GDDR7 | 固定高内存 | ~8–10 CU/h |
+| `A100` | NVIDIA A100 (Ampere) | 40 GB / 80 GB HBM2e | 可选（标准版 / 高内存） | ~5.4–8.5 CU/h |
+| `L4` | NVIDIA L4 (Ada Lovelace) | 24 GB GDDR6 | 固定高内存 | ~1.7–2.4 CU/h |
+| `T4` | NVIDIA Tesla T4 (Turing) | 16 GB GDDR6 | 可选（标准版 / 高内存） | ~1.2–1.7 CU/h |
+| `V6E1` / `V5E1` | Cloud TPU v6e-1 / v5e-1 | TPU | 固定高内存 | 动态 |
+| `CPU` | Standard CPU | 系统内存 | 可选 | ~0.07–0.24 CU/h |
+
+> 以上速率仅在空闲（`0.00 CU/h`）时作为**本地估算参考**展示；实际费率以 Google Colab 官方实时动态计费为准。
+
+---
+
+## 文档导航
+
+| 主题 | 简体中文 | English |
+|---|---|---|
+| 安装、升级、卸载与回滚 | [INSTALLATION.zh-CN.md](docs/INSTALLATION.zh-CN.md) | [INSTALLATION.md](docs/INSTALLATION.md) |
+| 完整使用教程（含定时测库存） | [USER_GUIDE.zh-CN.md](docs/USER_GUIDE.zh-CN.md) | [USER_GUIDE.md](docs/USER_GUIDE.md) |
+| 常见问题与排障（`503` / `502` / `412` / `401`） | [TROUBLESHOOTING.zh-CN.md](docs/TROUBLESHOOTING.zh-CN.md) | [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
+| 系统架构设计 | — | [ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| 技术可行性与能力矩阵 | — | [FEASIBILITY.md](docs/FEASIBILITY.md) |
+| Google 与 DSH 合规说明 | — | [COMPLIANCE.md](docs/COMPLIANCE.md) |
+| 已知限制与边界 | — | [KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) |
+| 开发与测试指南 | — | [DEVELOPMENT.md](docs/DEVELOPMENT.md) |
+
+## 参与贡献与安全
+
+- 欢迎提 Issue 和 PR，详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- 隐私说明见 [PRIVACY.md](PRIVACY.md)，安全漏洞反馈见 [SECURITY.md](SECURITY.md)。
 
 ## 开源协议
 

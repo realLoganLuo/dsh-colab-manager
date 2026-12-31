@@ -192,11 +192,18 @@ def _fetch_raw_ccu_info(client: Any) -> Dict[str, Any]:
 
 
 def _serialize_sessions(state: Any) -> List[Dict[str, Any]]:
-    from colab_cli.client import HIGH_MEM_ONLY_ACCELERATORS, shape_display_label
+    from colab_cli import client as colab_client
+    from colab_cli.client import shape_display_label
 
     local_sessions, assignments = state.sync_sessions()
     local_by_endpoint = {s.endpoint: s for s in local_sessions.values()}
-    high_mem_only = {acc.value for acc in HIGH_MEM_ONLY_ACCELERATORS}
+    high_mem_only = {"H100", "G4", "L4", "V5E1", "V6E1"}
+    if hasattr(colab_client, "HIGH_MEM_ONLY_ACCELERATORS"):
+        high_mem_only |= {acc.value for acc in colab_client.HIGH_MEM_ONLY_ACCELERATORS}
+    elif hasattr(colab_client, "HIGH_MEM_MACHINES"):
+        all_known = {"NONE", "CPU", "H100", "G4", "A100", "L4", "T4", "V5E1", "V6E1"}
+        supported_hm = {acc.value for acc in colab_client.HIGH_MEM_MACHINES}
+        high_mem_only |= (all_known - supported_hm)
 
     items: List[Dict[str, Any]] = []
     for assignment in assignments:

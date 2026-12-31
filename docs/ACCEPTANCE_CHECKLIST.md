@@ -23,12 +23,12 @@ Use this checklist during real-desktop **Codex Computer Use** acceptance. Record
 - [ ] **C-06**: Loading, empty, and error states render cleanly without blank panels or broken layouts.
 
 ## D. Authentication & Privacy
-- [ ] **D-01**: Authenticated state shows **masked email** (`l***8@gmail.com` style — never full email in default display), auth provider, and verified scopes.
+- [ ] **D-01**: Authenticated state shows **masked email** (`a***z@example.com` style — never full email in default display), auth provider, and verified scopes.
 - [ ] **D-02**: No OAuth access token, refresh token, or `runtimeProxyInfo.token` appears anywhere in UI or copied diagnostic logs.
 - [ ] **D-03**: Unauthenticated / expired state (verified in isolated test profile or mock mode) displays Guided Setup card + official login button without asking for cookies/tokens.
 
 ## E. Account & Compute Units Quota
-- [ ] **E-01**: Live remaining Compute Units (`~1161.98 CU`), burn rate (`0.00 CU/h` when idle), and active runtime count match `colab usage` output.
+- [ ] **E-01**: Live remaining Compute Units, burn rate (`0.00 CU/h` when idle), and active runtime count match `colab usage` output.
 - [ ] **E-02**: Data provenance badge (`官方实时`) and last updated timestamp are shown clearly.
 - [ ] **E-03**: Refresh button fetches fresh data and updates timestamp.
 - [ ] **E-04**: Unsupported official fields (subscription tier name, cycle grant, expiry dates) display honest `官方未提供` / `暂不可获取` (or `无字段` when omitted), NEVER fake `0`.
@@ -36,7 +36,7 @@ Use this checklist during real-desktop **Codex Computer Use** acceptance. Record
 
 ## F. GPU Resource List
 - [ ] **F-01**: Displays real eligible GPUs from Google Colab (`H100`, `G4`, `A100`, `L4`, `T4`) plus TPUs (`V6E1`, `V5E1`) and standard CPU.
-- [ ] **F-02**: Each GPU shows model, VRAM, rate with provenance tag (`本地估算` when idle), estimated available time, High-RAM option (`L4` marked `默认高内存`), and honest availability note (`可申请，实际分配结果以官方为准`).
+- [ ] **F-02**: Each GPU shows model, VRAM, rate with provenance tag (`本地估算` when idle), estimated available time, High-RAM option (`H100`, `G4`, `L4` marked `固定高内存`), and honest availability note (`可申请，实际分配结果以官方为准` or latest probe result).
 - [ ] **F-03**: Action buttons respond cleanly and do not double-submit on rapid click.
 
 ## G. Runtime Lifecycle (Respect Billing Guard!)

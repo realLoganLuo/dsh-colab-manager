@@ -170,6 +170,9 @@ test('Host Cordis plugin registers all routes, guards mock mode in production, a
     assert.ok(routes.has('/api/dsh-colab-manager/runtime/switch'))
     assert.ok(routes.has('/api/dsh-colab-manager/runtime/metrics'))
     assert.ok(routes.has('/api/dsh-colab-manager/settings/update'))
+    assert.ok(routes.has('/api/dsh-colab-manager/availability/probe'))
+    assert.ok(routes.has('/api/dsh-colab-manager/availability/stop'))
+    assert.ok(routes.has('/api/dsh-colab-manager/availability/status'))
 
     // Mock switching is refused when allowMockMode is false
     const mockRes = await routes.get('/api/dsh-colab-manager/mock/scenario').fetch(
@@ -378,6 +381,83 @@ test('Optional LocalModelServiceAdapter reads redacted proxy diagnostics without
     assert.equal(host2.getSettings().localModelConfigPath, path.join(modelDir, 'settings.json'))
     host2.dispose()
   } finally {
+    rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('HTTP 503 allocation marks GPU NO_CAPACITY immediately and sequential availability probing updates states cleanly', async () => {
+  const tmpDir = makeTempDir()
+  const baseMock = new MockColabProvider('healthy')
+  let fail503 = true
+  const customProvider = {
+    getCapabilities: () => baseMock.getCapabilities(),
+    fetchSnapshot: (opts) => baseMock.fetchSnapshot(opts),
+    listRuntimes: (opts) => baseMock.listRuntimes(opts),
+    async createRuntime(req) {
+      if (fail503) {
+        throw new Error('Failed to issue request POST https://colab.research.google.com/tun/m/assign: Service Unavailable (HTTP 503)')
+      }
+      return baseMock.createRuntime(req)
+    },
+    probeAcceleratorCapacity: (req) => baseMock.probeAcceleratorCapacity(req),
+    terminateRuntime: (t) => baseMock.terminateRuntime(t),
+    restartKernel: (n) => baseMock.restartKernel(n),
+    getMetrics: (n) => baseMock.getMetrics(n),
+    startAuthLogin: () => baseMock.startAuthLogin(),
+    signOut: () => baseMock.signOut(),
+    dispose: () => baseMock.dispose(),
+  }
+
+  const host = new ColabManagerHost({
+    dataDir: tmpDir,
+    provider: customProvider,
+    allowMockMode: false,
+  })
+  try {
+    // 1. Settings clamp intervalMinutes < 10 to 10
+    const updatedSettings = host.updateSettings({
+      availabilityProbe: {
+        enabled: false,
+        intervalMinutes: 2,
+        targets: ['G4', 'A100:hm', 'A100'],
+      },
+    })
+    assert.equal(updatedSettings.availabilityProbe.intervalMinutes, 10)
+    assert.deepEqual(updatedSettings.availabilityProbe.targets, ['G4', 'A100:hm', 'A100'])
+
+    // 2. Initial overview + failed 503 allocation marks A100 NO_CAPACITY immediately
+    await host.getOverview({ forceRefresh: true })
+    await assert.rejects(
+      () => host.createRuntime({ accelerator: 'A100', highMem: true, confirmedCost: true }),
+      (err) => err.code === 'GPU_ALLOCATION_SERVICE_UNAVAILABLE' && /无可用容量/.test(err.title),
+    )
+    const after503 = await host.getOverview({ forceRefresh: true })
+    const a100After503 = after503.accelerators.find((a) => a.code === 'A100')
+    assert.equal(a100After503?.availabilityState, 'NO_CAPACITY')
+    assert.equal(a100After503?.highMemProbeResult?.status, 'no_capacity')
+    assert.equal(a100After503?.highMemProbeResult?.httpStatus, 503)
+
+    // 3. Sequential probe marks G4, A100:hm, A100 as available with zero leaked runtimes
+    fail503 = false
+    const startRes = host.startAvailabilityProbe(['G4', 'A100:hm', 'A100'])
+    assert.equal(startRes.started, true)
+
+    let waitTries = 0
+    while (host.getAvailabilityProbeStatus().state.running && waitTries < 50) {
+      await new Promise((r) => setTimeout(r, 100))
+      waitTries++
+    }
+    const status = host.getAvailabilityProbeStatus()
+    assert.equal(status.state.running, false)
+    assert.equal(status.state.completedCount, 3)
+    assert.equal(status.state.results.G4?.status, 'available')
+    assert.equal(status.state.results['A100:hm']?.status, 'available')
+    assert.equal(status.state.results.A100?.status, 'available')
+    assert.equal((await host.getOverview({ forceRefresh: true })).runtimes.length, 0)
+    assert.equal(status.accelerators.find((a) => a.code === 'G4')?.availabilityState, 'AVAILABLE')
+    assert.equal(status.accelerators.find((a) => a.code === 'A100')?.availabilityState, 'AVAILABLE')
+  } finally {
+    host.dispose()
     rmSync(tmpDir, { recursive: true, force: true })
   }
 })

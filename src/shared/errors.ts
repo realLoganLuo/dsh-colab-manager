@@ -179,7 +179,7 @@ export function classifyColabError(
       code: 'GPU_ALLOCATION_REFUSED',
       layer: 'runtime_allocation',
       severity: 'warning',
-      title: 'GPU 分配被拒绝或当前容量受限 (HTTP 412)',
+      title: '目标 GPU 当前无可用容量或达到并发上限 (HTTP 412)',
       message: 'Google Colab 拒绝了本次运行时分配：可能已达到并发会话上限，或目标 GPU 当前库存紧张。',
       causes: ['当前账户同时运行的会话数达到平台限制', '所选高端 GPU（如 H100 / G4 / A100）当前区域容量不足'],
       suggestions: [
@@ -236,7 +236,7 @@ export function classifyColabError(
         code: 'GPU_ALLOCATION_SERVICE_UNAVAILABLE',
         layer: 'runtime_allocation',
         severity: 'warning',
-        title: 'Google Colab 暂时无法分配该 GPU 规格 (HTTP 503)',
+        title: '目标 GPU 当前无可用容量 (HTTP 503)',
         message: 'Google Colab 分配接口返回 503 Service Unavailable：所选 GPU 型号或高内存规格当前容量紧张或后端瞬时不可用。',
         causes: [
           '目标高端 GPU（如 A100 / H100 / G4）或勾选的高内存（High-RAM）规格当前区域暂无可用库存',

@@ -8,7 +8,45 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { DiagnosticError, PluginSettings } from '../shared/types.js'
+import type {
+  AvailabilityProbeSettings,
+  DiagnosticError,
+  GpuProbeRecord,
+  PluginSettings,
+} from '../shared/types.js'
+import { parseProbeTargetKey } from './provider.js'
+
+export const DEFAULT_PROBE_TARGETS: readonly string[] = ['G4', 'A100:hm', 'A100']
+
+function sanitizeProbeTargets(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_PROBE_TARGETS]
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const parsed = parseProbeTargetKey(item)
+    if (!parsed || seen.has(parsed.targetKey)) continue
+    seen.add(parsed.targetKey)
+    out.push(parsed.targetKey)
+  }
+  return out.length > 0 ? out : [...DEFAULT_PROBE_TARGETS]
+}
+
+function sanitizeProbeSettings(
+  raw: Partial<AvailabilityProbeSettings> | undefined,
+  fallback: AvailabilityProbeSettings,
+): AvailabilityProbeSettings {
+  const intervalRaw = typeof raw?.intervalMinutes === 'number' && Number.isFinite(raw.intervalMinutes)
+    ? raw.intervalMinutes
+    : fallback.intervalMinutes
+  const intervalMinutes = Math.max(10, Math.min(120, Math.round(intervalRaw)))
+  const targets = raw?.targets !== undefined ? sanitizeProbeTargets(raw.targets) : [...fallback.targets]
+  return {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : fallback.enabled,
+    intervalMinutes,
+    targets,
+  }
+}
 
 export const DEFAULT_SETTINGS: PluginSettings = {
   defaultGpuPreference: ['L4', 'T4', 'A100', 'G4', 'H100'],
@@ -29,6 +67,11 @@ export const DEFAULT_SETTINGS: PluginSettings = {
     cycleUsedCu: null,
     customRatesCuPerHour: {},
   },
+  availabilityProbe: {
+    enabled: false, // Safe opt-in default for public distribution
+    intervalMinutes: 15,
+    targets: [...DEFAULT_PROBE_TARGETS],
+  },
 }
 
 export interface AttachedRuntimeRecord {
@@ -44,6 +87,7 @@ export interface PersistedPluginState {
   lastAccountKey: string | null
   pluginCreatedSessions: Record<string, { readonly createdAt: string; readonly accelerator: string }>
   attachedByAccount: Record<string, AttachedRuntimeRecord | null>
+  probeResultsByAccount: Record<string, Record<string, GpuProbeRecord>>
   diagnostics: DiagnosticError[]
 }
 
@@ -74,6 +118,7 @@ export class PluginStateStore {
       lastAccountKey: null,
       pluginCreatedSessions: {},
       attachedByAccount: {},
+      probeResultsByAccount: {},
       diagnostics: [],
     }
   }
@@ -92,6 +137,10 @@ export class PluginStateStore {
             ...(parsed.settings?.manualEstimate?.customRatesCuPerHour ?? {}),
           },
         },
+        availabilityProbe: sanitizeProbeSettings(
+          parsed.settings?.availabilityProbe,
+          DEFAULT_SETTINGS.availabilityProbe,
+        ),
       }
       return {
         schemaVersion: 1,
@@ -102,6 +151,9 @@ export class PluginStateStore {
           : {},
         attachedByAccount: parsed.attachedByAccount && typeof parsed.attachedByAccount === 'object'
           ? parsed.attachedByAccount
+          : {},
+        probeResultsByAccount: parsed.probeResultsByAccount && typeof parsed.probeResultsByAccount === 'object'
+          ? parsed.probeResultsByAccount
           : {},
         diagnostics: Array.isArray(parsed.diagnostics) ? parsed.diagnostics.slice(-MAX_DIAGNOSTICS) : [],
       }
@@ -145,6 +197,9 @@ export class PluginStateStore {
       ...patch,
       refreshIntervalSeconds: refresh,
       manualEstimate: nextManual,
+      availabilityProbe: patch.availabilityProbe
+        ? sanitizeProbeSettings(patch.availabilityProbe, current.availabilityProbe)
+        : current.availabilityProbe,
     }
     this.save()
     return this.getSettings()
@@ -202,8 +257,33 @@ export class PluginStateStore {
   clearAccountCache(accountKey?: string | null): void {
     if (accountKey) {
       delete this.state.attachedByAccount[accountKey]
+      delete this.state.probeResultsByAccount[accountKey]
     } else {
       this.state.attachedByAccount = {}
+      this.state.probeResultsByAccount = {}
+    }
+    this.save()
+  }
+
+  getProbeResults(accountKey: string): Record<string, GpuProbeRecord> {
+    const bucket = this.state.probeResultsByAccount[accountKey]
+    return bucket ? structuredClone(bucket) : {}
+  }
+
+  setProbeResult(accountKey: string, record: GpuProbeRecord): void {
+    const current = this.state.probeResultsByAccount[accountKey] ?? {}
+    this.state.probeResultsByAccount[accountKey] = {
+      ...current,
+      [record.targetKey]: record,
+    }
+    this.save()
+  }
+
+  clearProbeResults(accountKey?: string | null): void {
+    if (accountKey) {
+      delete this.state.probeResultsByAccount[accountKey]
+    } else {
+      this.state.probeResultsByAccount = {}
     }
     this.save()
   }

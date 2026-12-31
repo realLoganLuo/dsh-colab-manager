@@ -16,6 +16,7 @@ import type {
   DataProvenance,
   GpuAvailabilityState,
   GpuMetricsSnapshot,
+  GpuProbeRecord,
   OverviewResponse,
   RuntimeSession,
 } from '../../shared/types.js'
@@ -44,6 +45,7 @@ function gpuStateTagClass(state: GpuAvailabilityState): string {
   switch (state) {
     case 'CONNECTED':
     case 'IN_USE':
+    case 'AVAILABLE':
       return 'dcm-tag dcm-tag-success'
     case 'CONNECTABLE':
     case 'ELIGIBLE':
@@ -59,6 +61,18 @@ function gpuStateTagClass(state: GpuAvailabilityState): string {
     default:
       return 'dcm-tag'
   }
+}
+
+function formatProbeTime(iso: string): string {
+  const d = new Date(iso)
+  if (!Number.isFinite(d.getTime())) return ''
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function probeTagClass(status: GpuProbeRecord['status']): string {
+  if (status === 'available') return 'dcm-tag dcm-tag-success'
+  if (status === 'no_capacity') return 'dcm-tag dcm-tag-warn'
+  return 'dcm-tag dcm-tag-danger'
 }
 
 export function OverviewView(props: {
@@ -81,6 +95,8 @@ export function OverviewView(props: {
   readonly onRequestTerminate: (runtime: RuntimeSession) => void
   readonly onSampleMetrics: (sessionName: string) => void
   readonly onRestartKernel: (sessionName: string) => void
+  readonly onProbeAvailability: (targets?: readonly string[]) => void
+  readonly onStopProbe: () => void
 }): ReactNode {
   const { data, localeCode, metrics, metricsLoading, busy, t } = props
   const [highMemByGpu, setHighMemByGpu] = useState<Record<string, boolean>>({})
@@ -138,7 +154,40 @@ export function OverviewView(props: {
       && accel.availabilityState !== 'INSUFFICIENT_QUOTA'
       && accel.availabilityState !== 'NO_PERMISSION'
 
-    const stateKey = `gpu.state.${accel.availabilityState}` as LocaleKey
+    const stdProbe = accel.probeResult ?? null
+    const hmProbe = accel.highMemOnly ? null : (accel.highMemProbeResult ?? null)
+    const selectedProbe = accel.highMemOnly ? stdProbe : (highMem ? hmProbe : stdProbe)
+    let displayState: GpuAvailabilityState = accel.availabilityState
+    let displayNote = accel.availabilityNote
+
+    if (
+      selectedProbe
+      && accel.availabilityState !== 'ALLOCATING'
+      && accel.availabilityState !== 'CONNECTED'
+      && accel.availabilityState !== 'CONNECTABLE'
+      && accel.availabilityState !== 'UNKNOWN'
+      && accel.availabilityState !== 'NO_PERMISSION'
+      && accel.availabilityState !== 'INSUFFICIENT_QUOTA'
+    ) {
+      if (selectedProbe.status === 'available') {
+        displayState = 'AVAILABLE'
+        displayNote = `${formatProbeTime(selectedProbe.checkedAt)} 实测有资源，可直接申请`
+      } else if (selectedProbe.status === 'no_capacity') {
+        displayState = 'NO_CAPACITY'
+        const codeLabel = selectedProbe.httpStatus ? ` (HTTP ${selectedProbe.httpStatus})` : ''
+        displayNote = `${formatProbeTime(selectedProbe.checkedAt)} 实测无容量${codeLabel}，可稍后重试或改选其他卡`
+      }
+    }
+
+    const probeTargetKey = !accel.highMemOnly && highMem ? `${accel.code}:hm` : accel.code
+    const canProbe =
+      accel.variant === 'GPU'
+      && account.authState === 'AUTHENTICATED'
+      && data.capabilities.createRuntime.level !== 'unsupported'
+      && accel.eligible
+      && !data.availabilityProbe.running
+
+    const stateKey = `gpu.state.${displayState}` as LocaleKey
     const rateText = accel.rateCuPerHour !== null
       ? `${accel.rateCuPerHour.toFixed(2)} CU/h (${t(`provenance.${accel.rateProvenance}` as LocaleKey)})`
       : t('provenance.unavailable')
@@ -156,7 +205,7 @@ export function OverviewView(props: {
             <span className="dcm-gpu-name">{accel.displayName}</span>
             {accel.architecture && <span className="dcm-tag">{accel.architecture}</span>}
           </div>
-          <span className={`${gpuStateTagClass(accel.availabilityState)} dcm-gpu-head-badge`}>{t(stateKey)}</span>
+          <span className={`${gpuStateTagClass(displayState)} dcm-gpu-head-badge`}>{t(stateKey)}</span>
         </div>
 
         <div className="dcm-gpu-meta">
@@ -180,7 +229,24 @@ export function OverviewView(props: {
             </label>
           )}
         </div>
-        <div className="dcm-hint">{accel.availabilityNote}</div>
+        {(stdProbe || hmProbe) && (
+          <div className="dcm-row-tight">
+            {stdProbe && (
+              <span className={probeTagClass(stdProbe.status)} title={stdProbe.summary}>
+                {accel.highMemOnly ? '' : '标准版：'}
+                {stdProbe.status === 'available' ? '有资源' : stdProbe.status === 'no_capacity' ? '暂无资源' : '异常'}
+                {' '}({formatProbeTime(stdProbe.checkedAt)})
+              </span>
+            )}
+            {hmProbe && (
+              <span className={probeTagClass(hmProbe.status)} title={hmProbe.summary}>
+                高内存：{hmProbe.status === 'available' ? '有资源' : hmProbe.status === 'no_capacity' ? '暂无资源' : '异常'}
+                {' '}({formatProbeTime(hmProbe.checkedAt)})
+              </span>
+            )}
+          </div>
+        )}
+        <div className="dcm-hint">{displayNote}</div>
 
         <div className="dcm-row-tight">
           {firstExisting && !firstExisting.clientAttached && (
@@ -210,11 +276,23 @@ export function OverviewView(props: {
               type="button"
               className={`dcm-btn ${firstExisting ? '' : 'dcm-btn-primary'}`}
               disabled={busy || !canAllocate}
-              title={!canAllocate ? accel.availabilityNote : undefined}
+              title={!canAllocate ? displayNote : undefined}
               data-testid={`create-gpu-${accel.code}`}
               onClick={() => props.onRequestCreate(accel, highMem)}
             >
               {t('gpu.createNew')}
+            </button>
+          )}
+
+          {accel.variant === 'GPU' && (
+            <button
+              type="button"
+              className="dcm-btn dcm-btn-ghost"
+              disabled={busy || !canProbe}
+              data-testid={`probe-gpu-${accel.code}`}
+              onClick={() => props.onProbeAvailability([probeTargetKey])}
+            >
+              {t('gpu.probeSingle')}
             </button>
           )}
         </div>
@@ -572,6 +650,52 @@ export function OverviewView(props: {
       <div className="dcm-section">
         <div className="dcm-section-head">
           <span className="dcm-section-title">{t('gpu.sectionTitle')}</span>
+          {data.availabilityProbe.running ? (
+            <button
+              type="button"
+              className="dcm-btn"
+              data-testid="probe-stop-btn"
+              onClick={props.onStopProbe}
+            >
+              {t('gpu.probeStop')}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="dcm-btn"
+              disabled={busy || account.authState !== 'AUTHENTICATED' || data.capabilities.createRuntime.level === 'unsupported'}
+              data-testid="probe-all-btn"
+              onClick={() => props.onProbeAvailability()}
+            >
+              <RefreshIcon />
+              {t('gpu.probeNow')}
+            </button>
+          )}
+        </div>
+        <div className="dcm-surface" style={{ padding: '8px 10px', gap: 4 }} data-testid="probe-status-bar">
+          <div className="dcm-row">
+            <span className="dcm-hint">
+              {data.availabilityProbe.running
+                ? t('gpu.probing', {
+                    target: data.availabilityProbe.currentTarget ?? '...',
+                    done: data.availabilityProbe.completedCount,
+                    total: data.availabilityProbe.totalCount,
+                  })
+                : data.settings.availabilityProbe.enabled
+                  ? t('gpu.probeAutoOn', { min: data.settings.availabilityProbe.intervalMinutes })
+                  : t('gpu.probeAutoOff')}
+            </span>
+            {data.availabilityProbe.lastCompletedAt && (
+              <span className="dcm-hint">
+                上次检测 {formatProbeTime(data.availabilityProbe.lastCompletedAt)}
+              </span>
+            )}
+          </div>
+          {!data.availabilityProbe.running && data.availabilityProbe.nextScheduledAt && data.settings.availabilityProbe.enabled && (
+            <span className="dcm-hint">
+              检测目标：{data.settings.availabilityProbe.targets.join(' / ')} · 下次约 {formatProbeTime(data.availabilityProbe.nextScheduledAt)}
+            </span>
+          )}
         </div>
         <p className="dcm-hint">{t('account.estimateDisclaimer')}</p>
 

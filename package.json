@@ -5,6 +5,14 @@
   "icon": "./icon.svg",
   "type": "module",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/realLoganLuo/dsh-colab-manager.git"
+  },
+  "homepage": "https://github.com/realLoganLuo/dsh-colab-manager#readme",
+  "bugs": {
+    "url": "https://github.com/realLoganLuo/dsh-colab-manager/issues"
+  },
   "engines": {
     "node": ">=22.19.0",
     "dsh": ">=0.2.2-rc.1"

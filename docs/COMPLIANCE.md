@@ -12,7 +12,7 @@ This document details how **DSH Colab Manager** (`dsh-colab-manager`) enforces G
    - OAuth access tokens, refresh tokens, client secrets, and Colab `runtimeProxyInfo.token` values never leave the local Node/Python host process.
    - HTTP/IPC responses to the DSH UI strictly exclude all secret fields.
    - Logs and error diagnostics pass through `redactSensitiveText()` to strip `Bearer ...`, `ya29.*`, `access_token`, `refresh_token`, and `client_secret` patterns.
-   - User emails are masked in the UI by default (e.g., `a***z@gmail.com`).
+   - User emails are masked in the UI by default (e.g., `a***z@example.com`).
 3. **Consumer Entitlements vs. Google Cloud Billing**
    - Uses only personal Google Colab entitlements (Free / Pro / Pro+ / Google AI Ultra) via `google-colab-cli`.
    - Never creates Google Cloud projects, never enables paid GCP APIs, and never incurs Google Cloud Compute Engine / Colab Enterprise charges.

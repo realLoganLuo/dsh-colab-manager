@@ -37,6 +37,7 @@ export type RuntimeLifecycleState =
 
 export type GpuAvailabilityState =
   | 'ELIGIBLE'
+  | 'AVAILABLE'
   | 'CONNECTABLE'
   | 'ALLOCATING'
   | 'INITIALIZING'
@@ -47,6 +48,34 @@ export type GpuAvailabilityState =
   | 'INSUFFICIENT_QUOTA'
   | 'UNAVAILABLE'
   | 'UNKNOWN'
+
+export interface GpuProbeRecord {
+  readonly targetKey: string
+  readonly accelerator: string
+  readonly highMem: boolean
+  readonly status: 'available' | 'no_capacity' | 'error'
+  readonly checkedAt: string
+  readonly httpStatus?: number | null
+  readonly summary: string
+  readonly source: 'probe' | 'allocate_attempt'
+}
+
+export interface AvailabilityProbeSettings {
+  readonly enabled: boolean
+  readonly intervalMinutes: number
+  readonly targets: readonly string[]
+}
+
+export interface AvailabilityProbeState {
+  readonly running: boolean
+  readonly currentTarget: string | null
+  readonly completedCount: number
+  readonly totalCount: number
+  readonly lastCompletedAt: string | null
+  readonly nextScheduledAt: string | null
+  readonly lastError: string | null
+  readonly results: Readonly<Record<string, GpuProbeRecord>>
+}
 
 export type DiagnosticLayer =
   | 'google_auth'
@@ -131,6 +160,8 @@ export interface AcceleratorResource {
   readonly estimatedProvenance: DataProvenance
   readonly activeSessionCount: number
   readonly connectedByPlugin: boolean
+  readonly probeResult?: GpuProbeRecord | null
+  readonly highMemProbeResult?: GpuProbeRecord | null
 }
 
 export type RuntimeOrigin = 'plugin_managed' | 'external'
@@ -255,6 +286,7 @@ export interface PluginSettings {
   readonly enableLocalModelAdapter: boolean
   readonly localModelConfigPath: string
   readonly manualEstimate: ManualEstimateSettings
+  readonly availabilityProbe: AvailabilityProbeSettings
 }
 
 export interface LayerHealthSummary {
@@ -280,6 +312,7 @@ export interface OverviewResponse {
   readonly lowHoursWarning: boolean
   readonly lastError: DiagnosticError | null
   readonly settings: PluginSettings
+  readonly availabilityProbe: AvailabilityProbeState
 }
 
 export interface SessionsDiagnosticsResponse {

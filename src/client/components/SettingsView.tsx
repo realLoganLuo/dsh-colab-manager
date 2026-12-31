@@ -7,9 +7,18 @@
  * - Compliant offline/manual estimator fallback
  * - Maintenance actions (clear cache, clear diagnostics, reset defaults) & About info
  */
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { PluginSettings } from '../../shared/types.js'
 import type { Translate } from './Dialogs.js'
+
+const PROBE_TARGET_OPTIONS: ReadonlyArray<{ readonly key: string; readonly label: string }> = [
+  { key: 'G4', label: 'G4 (RTX PRO 6000 · 96GB)' },
+  { key: 'A100:hm', label: 'A100 高内存 (80GB)' },
+  { key: 'A100', label: 'A100 标准版 (40GB)' },
+  { key: 'H100', label: 'H100 (80GB)' },
+  { key: 'L4', label: 'L4 (24GB)' },
+  { key: 'T4', label: 'T4 (16GB)' },
+]
 
 export function SettingsView(props: {
   readonly settings: PluginSettings
@@ -26,6 +35,21 @@ export function SettingsView(props: {
   const { settings, pluginVersion, busy, t } = props
   const [draft, setDraft] = useState<PluginSettings>(() => structuredClone(settings))
   const [savedFlag, setSavedFlag] = useState(false)
+
+  useEffect(() => {
+    setDraft(structuredClone(settings))
+  }, [settings])
+
+  const toggleProbeTarget = (key: string) => {
+    const current = draft.availabilityProbe.targets
+    const exists = current.includes(key)
+    const next = exists ? current.filter((item) => item !== key) : [...current, key]
+    if (next.length === 0) return
+    setDraft({
+      ...draft,
+      availabilityProbe: { ...draft.availabilityProbe, targets: next },
+    })
+  }
 
   const handleSave = async () => {
     setSavedFlag(false)
@@ -256,6 +280,59 @@ export function SettingsView(props: {
             />
           </div>
         </div>
+      </div>
+
+      {/* Scheduled GPU Availability Probe */}
+      <div className="dcm-surface">
+        <div className="dcm-section-title">{t('settings.probeTitle')}</div>
+        <label className="dcm-check">
+          <input
+            type="checkbox"
+            checked={draft.availabilityProbe.enabled}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                availabilityProbe: { ...draft.availabilityProbe, enabled: e.target.checked },
+              })
+            }
+          />
+          <span>{t('settings.probeEnable')}</span>
+        </label>
+        <div className="dcm-field">
+          <label className="dcm-field-label" htmlFor="dcm-probe-interval">{t('settings.probeInterval')}</label>
+          <select
+            id="dcm-probe-interval"
+            className="dcm-select"
+            value={String(draft.availabilityProbe.intervalMinutes)}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                availabilityProbe: { ...draft.availabilityProbe, intervalMinutes: Number(e.target.value) },
+              })
+            }
+          >
+            <option value="10">10 分钟</option>
+            <option value="15">15 分钟</option>
+            <option value="30">30 分钟</option>
+            <option value="60">60 分钟</option>
+          </select>
+        </div>
+        <div className="dcm-field">
+          <div className="dcm-field-label">{t('settings.probeTargets')}</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {PROBE_TARGET_OPTIONS.map((opt) => (
+              <label key={opt.key} className="dcm-check">
+                <input
+                  type="checkbox"
+                  checked={draft.availabilityProbe.targets.includes(opt.key)}
+                  onChange={() => toggleProbeTarget(opt.key)}
+                />
+                <span>{opt.label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+        <p className="dcm-hint">{t('settings.probeNote')}</p>
       </div>
 
       {/* Save / Maintenance / About */}

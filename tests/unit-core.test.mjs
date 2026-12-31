@@ -109,7 +109,13 @@ test('GPU catalog resolves known and unknown hardware safely', () => {
   const h100 = getGpuCatalogEntry('h100')
   assert.equal(h100.code, 'H100')
   assert.equal(h100.variant, 'GPU')
-  assert.equal(h100.highMemOnly, false)
+  assert.equal(h100.highMemOnly, true)
+
+  const g4 = getGpuCatalogEntry('G4')
+  assert.equal(g4.highMemOnly, true)
+
+  const a100 = getGpuCatalogEntry('A100')
+  assert.equal(a100.highMemOnly, false)
 
   const l4 = getGpuCatalogEntry('L4')
   assert.equal(l4.highMemOnly, true)
@@ -193,6 +199,7 @@ test('Error classifier covers all required Colab, proxy, HTTP, timeout, and auth
   assert.equal(assign503.code, 'GPU_ALLOCATION_SERVICE_UNAVAILABLE')
   assert.equal(assign503.layer, 'runtime_allocation')
   assert.equal(assign503.httpStatus, 503)
+  assert.match(assign503.title, /无可用容量/)
 })
 
 test('Safe retry policy respects idempotency, exponential backoff, Retry-After, and AbortSignal', async () => {

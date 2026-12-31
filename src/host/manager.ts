@@ -23,11 +23,13 @@ import type {
   AccountSnapshot,
   ActionResponse,
   AuthState,
+  AvailabilityProbeState,
   CreateRuntimeInput,
   DataProvenance,
   DiagnosticError,
   GpuAvailabilityState,
   GpuMetricsSnapshot,
+  GpuProbeRecord,
   LayerHealthSummary,
   MockScenarioId,
   OverviewResponse,
@@ -41,8 +43,10 @@ import type {
 import { LocalModelServiceAdapter } from './model-service-adapter.js'
 import {
   ColabCliProvider,
+  makeProbeTargetKey,
   MockColabProvider,
   normalizeCreateRequest,
+  parseProbeTargetKey,
   validateSessionName,
   validateTarget,
   type ColabCliProviderOptions,
@@ -50,7 +54,7 @@ import {
   type RawBridgeCcu,
   type RawProviderSnapshot,
 } from './provider.js'
-import { PluginStateStore } from './settings-store.js'
+import { DEFAULT_PROBE_TARGETS, PluginStateStore } from './settings-store.js'
 
 export const PLUGIN_VERSION = '0.1.0'
 
@@ -71,6 +75,15 @@ export interface ColabManagerHostOptions extends ColabCliProviderOptions {
 }
 
 const WHOAMI_CACHE_TTL_MS = 5 * 60 * 1000
+const PROBE_TTL_MS = 30 * 60 * 1000
+const PROBE_INTER_TARGET_DELAY_MS = 1500
+const PROBE_STARTUP_DELAY_MS = 15_000
+
+function formatShortTime(iso: string): string {
+  const d = new Date(iso)
+  if (!Number.isFinite(d.getTime())) return ''
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
 
 export class ColabManagerHost {
   private readonly liveProvider: ColabProvider
@@ -84,10 +97,22 @@ export class ColabManagerHost {
   private cachedEmail: string | null = null
   private cachedScopes: readonly string[] | null = null
   private cachedExpiresIn: number | null = null
+  private cachedAccountKey: string | null = null
   private runtimeState: RuntimeLifecycleState = 'DISCONNECTED'
   private lastError: DiagnosticError | null = null
   private lastOverviewCache: OverviewResponse | null = null
   private recentCapacityLimitedGpus = new Map<string, number>()
+
+  private probeRunning = false
+  private probeCurrentTarget: string | null = null
+  private probeCompletedCount = 0
+  private probeTotalCount = 0
+  private probeLastCompletedAt: string | null = null
+  private probeNextScheduledAt: string | null = null
+  private probeLastError: string | null = null
+  private probeAbortController: AbortController | null = null
+  private probeTimer: ReturnType<typeof setTimeout> | null = null
+  private disposed = false
 
   constructor(options: ColabManagerHostOptions = {}) {
     this.liveProvider = options.provider ?? new ColabCliProvider(options)
@@ -100,6 +125,233 @@ export class ColabManagerHost {
     }
     this.store = new PluginStateStore(options.dataDir)
     this.modelAdapter = new LocalModelServiceAdapter()
+    this.syncProbeScheduler()
+  }
+
+  private activeAccountKey(fallback?: string | null): string {
+    return fallback ?? this.cachedAccountKey ?? this.lastOverviewCache?.account.accountKey ?? '__anonymous__'
+  }
+
+  private getFreshProbeResults(accountKey: string): Record<string, GpuProbeRecord> {
+    const raw = this.store.getProbeResults(accountKey)
+    const now = Date.now()
+    const fresh: Record<string, GpuProbeRecord> = {}
+    for (const [k, rec] of Object.entries(raw)) {
+      const ts = Date.parse(rec.checkedAt)
+      if (Number.isFinite(ts) && now - ts < PROBE_TTL_MS) {
+        fresh[k] = rec
+      }
+    }
+    return fresh
+  }
+
+  private buildProbeState(accountKey?: string | null): AvailabilityProbeState {
+    const key = this.activeAccountKey(accountKey)
+    return {
+      running: this.probeRunning,
+      currentTarget: this.probeCurrentTarget,
+      completedCount: this.probeCompletedCount,
+      totalCount: this.probeTotalCount,
+      lastCompletedAt: this.probeLastCompletedAt,
+      nextScheduledAt: this.probeNextScheduledAt,
+      lastError: this.probeLastError,
+      results: this.getFreshProbeResults(key),
+    }
+  }
+
+  private clearProbeTimer(): void {
+    if (this.probeTimer) {
+      clearTimeout(this.probeTimer)
+      this.probeTimer = null
+    }
+    this.probeNextScheduledAt = null
+  }
+
+  private syncProbeScheduler(delayOverrideMs?: number): void {
+    this.clearProbeTimer()
+    if (this.disposed || this.isMockMode()) return
+    const settings = this.store.getSettings()
+    if (!settings.availabilityProbe.enabled) return
+
+    const intervalMs = Math.max(10, settings.availabilityProbe.intervalMinutes) * 60_000
+    let delayMs = delayOverrideMs ?? intervalMs
+    if (delayOverrideMs === undefined) {
+      const key = this.activeAccountKey()
+      const fresh = this.getFreshProbeResults(key)
+      const latestTs = Object.values(fresh).reduce((max, r) => {
+        const ts = Date.parse(r.checkedAt)
+        return Number.isFinite(ts) && ts > max ? ts : max
+      }, 0)
+      if (latestTs === 0 || Date.now() - latestTs >= intervalMs) {
+        delayMs = PROBE_STARTUP_DELAY_MS
+      } else {
+        delayMs = Math.max(PROBE_STARTUP_DELAY_MS, intervalMs - (Date.now() - latestTs))
+      }
+    }
+
+    this.probeNextScheduledAt = new Date(Date.now() + delayMs).toISOString()
+    this.probeTimer = setTimeout(() => {
+      this.probeTimer = null
+      void this.runScheduledProbeTick()
+    }, delayMs)
+    if (typeof this.probeTimer === 'object' && this.probeTimer !== null && 'unref' in this.probeTimer) {
+      this.probeTimer.unref()
+    }
+  }
+
+  private async runScheduledProbeTick(): Promise<void> {
+    if (this.disposed || this.isMockMode()) return
+    const settings = this.store.getSettings()
+    if (!settings.availabilityProbe.enabled) return
+    const intervalMs = Math.max(10, settings.availabilityProbe.intervalMinutes) * 60_000
+
+    try {
+      if (this.probeRunning || this.busyOps.size > 0) return
+      const overview = await this.getOverview({ forceRefresh: true })
+      if (overview.account.authState !== 'AUTHENTICATED') return
+      if (overview.runtimes.length > 0) return
+      this.startAvailabilityProbe(settings.availabilityProbe.targets)
+    } catch {
+      // Skip tick cleanly when offline or unauthenticated
+    } finally {
+      if (!this.disposed && this.store.getSettings().availabilityProbe.enabled) {
+        this.syncProbeScheduler(intervalMs)
+      }
+    }
+  }
+
+  private normalizeProbeTargets(rawTargets?: readonly string[]): Array<{ readonly accelerator: string; readonly highMem: boolean; readonly targetKey: string }> {
+    const source = rawTargets && rawTargets.length > 0
+      ? rawTargets
+      : (this.store.getSettings().availabilityProbe.targets.length > 0
+          ? this.store.getSettings().availabilityProbe.targets
+          : DEFAULT_PROBE_TARGETS)
+    const seen = new Set<string>()
+    const list: Array<{ readonly accelerator: string; readonly highMem: boolean; readonly targetKey: string }> = []
+    for (const item of source) {
+      const parsed = parseProbeTargetKey(item)
+      if (!parsed || seen.has(parsed.targetKey)) continue
+      seen.add(parsed.targetKey)
+      list.push(parsed)
+    }
+    return list
+  }
+
+  startAvailabilityProbe(rawTargets?: readonly string[]): { readonly started: boolean; readonly state: AvailabilityProbeState } {
+    if (this.probeRunning) {
+      return { started: false, state: this.buildProbeState() }
+    }
+    const targets = this.normalizeProbeTargets(rawTargets)
+    if (targets.length === 0) {
+      return { started: false, state: this.buildProbeState() }
+    }
+
+    const controller = new AbortController()
+    this.probeAbortController = controller
+    this.probeRunning = true
+    this.probeCurrentTarget = targets[0].targetKey
+    this.probeCompletedCount = 0
+    this.probeTotalCount = targets.length
+    this.probeLastError = null
+
+    void this.runAvailabilityProbeLoop(targets, controller)
+    return { started: true, state: this.buildProbeState() }
+  }
+
+  private async runAvailabilityProbeLoop(
+    targets: ReadonlyArray<{ readonly accelerator: string; readonly highMem: boolean; readonly targetKey: string }>,
+    controller: AbortController,
+  ): Promise<void> {
+    const settings = this.store.getSettings()
+    const accountKey = this.activeAccountKey()
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (controller.signal.aborted || this.disposed) break
+        const target = targets[i]
+        this.probeCurrentTarget = target.targetKey
+
+        const suffix = Math.random().toString(16).slice(2, 6)
+        const req = normalizeCreateRequest({
+          accelerator: target.accelerator,
+          variant: 'GPU',
+          highMem: target.highMem,
+          sessionName: `dsh-cm-probe-${target.accelerator.toLowerCase()}-${suffix}`,
+          confirmedCost: true,
+        })
+
+        const rec = await this.activeProvider().probeAcceleratorCapacity(req, {
+          authProvider: settings.authProvider,
+          signal: controller.signal,
+        })
+
+        this.store.setProbeResult(accountKey, rec)
+        if (rec.status === 'no_capacity') {
+          this.recentCapacityLimitedGpus.set(rec.accelerator, Date.now())
+        } else if (rec.status === 'available') {
+          this.recentCapacityLimitedGpus.delete(rec.accelerator)
+        } else if (rec.status === 'error') {
+          this.probeLastError = rec.summary
+        }
+
+        this.probeCompletedCount = i + 1
+        this.probeLastCompletedAt = rec.checkedAt
+
+        if (i < targets.length - 1 && !controller.signal.aborted && !this.disposed) {
+          await new Promise<void>((resolve) => {
+            const delayMs = this.isMockMode() ? 0 : PROBE_INTER_TARGET_DELAY_MS
+            const t = setTimeout(resolve, delayMs)
+            const onAbort = () => {
+              clearTimeout(t)
+              resolve()
+            }
+            controller.signal.addEventListener('abort', onAbort, { once: true })
+          })
+        }
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        const diag = classifyColabError(err, { defaultLayer: 'runtime_allocation' })
+        this.probeLastError = diag.title
+      }
+    } finally {
+      if (this.probeAbortController === controller) {
+        this.probeAbortController = null
+      }
+      this.probeRunning = false
+      this.probeCurrentTarget = null
+    }
+  }
+
+  stopAvailabilityProbe(): { readonly stopped: boolean; readonly state: AvailabilityProbeState } {
+    if (!this.probeRunning || !this.probeAbortController) {
+      return { stopped: false, state: this.buildProbeState() }
+    }
+    this.probeAbortController.abort()
+    this.probeRunning = false
+    this.probeCurrentTarget = null
+    return { stopped: true, state: this.buildProbeState() }
+  }
+
+  getAvailabilityProbeStatus(): { readonly state: AvailabilityProbeState; readonly accelerators: readonly AcceleratorResource[] } {
+    const settings = this.store.getSettings()
+    const cached = this.lastOverviewCache
+    const accountKey = this.activeAccountKey(cached?.account.accountKey ?? null)
+    const state = this.buildProbeState(accountKey)
+    if (!cached) {
+      return { state, accelerators: [] }
+    }
+    const rawCcu: RawBridgeCcu | null = cached.quota.provenance === 'official_live'
+      ? {
+          ...(Object.prototype.hasOwnProperty.call(cached.quota, 'currentBalance') ? { currentBalance: cached.quota.currentBalance } : {}),
+          ...(Object.prototype.hasOwnProperty.call(cached.quota, 'consumptionRateHourly') ? { consumptionRateHourly: cached.quota.consumptionRateHourly } : {}),
+          ...(Object.prototype.hasOwnProperty.call(cached.quota, 'assignmentsCount') ? { assignmentsCount: cached.quota.assignmentsCount } : {}),
+          eligibleGpus: cached.accelerators.filter((a) => a.variant === 'GPU' && a.eligible).map((a) => a.code),
+          eligibleTpus: cached.accelerators.filter((a) => a.variant === 'TPU' && a.eligible).map((a) => a.code),
+        }
+      : null
+    const accelerators = this.buildAccelerators(rawCcu, cached.quota, cached.runtimes, settings, accountKey)
+    return { state, accelerators }
   }
 
   private activeProvider(): ColabProvider {
@@ -165,6 +417,7 @@ export class ColabManagerHost {
     const rawEmail = raw.account.email ?? (authState === 'AUTHENTICATED' ? this.cachedEmail : null)
     const maskedEmail = maskEmail(rawEmail)
     const accountKey = rawEmail ? `acct:${maskedEmail ?? 'unknown'}:${rawEmail.length}` : null
+    this.cachedAccountKey = accountKey
 
     if (authState === 'AUTHENTICATED' && raw.account.email) {
       this.cachedEmail = raw.account.email
@@ -345,6 +598,7 @@ export class ColabManagerHost {
     quota: QuotaSnapshot,
     runtimes: readonly RuntimeSession[],
     settings: PluginSettings,
+    accountKey?: string | null,
   ): AcceleratorResource[] {
     const hasEligibleGpusKey = rawCcu !== null && Object.prototype.hasOwnProperty.call(rawCcu, 'eligibleGpus')
     const hasEligibleTpusKey = rawCcu !== null && Object.prototype.hasOwnProperty.call(rawCcu, 'eligibleTpus')
@@ -394,6 +648,7 @@ export class ColabManagerHost {
       : null
 
     const now = Date.now()
+    const freshProbes = this.getFreshProbeResults(this.activeAccountKey(accountKey))
     return orderedCodes.map((code) => {
       const meta = getGpuCatalogEntry(code)
       const matching = runtimes.filter((r) => r.hardwareLabel.toUpperCase() === code)
@@ -405,6 +660,8 @@ export class ColabManagerHost {
           ? eligibleGpuSet.has(code)
           : eligibleTpuSet.has(code)
 
+      const stdRec = freshProbes[code] ?? null
+      const hmRec = meta.highMemOnly ? null : (freshProbes[`${code}:hm`] ?? null)
       const limitedAt = this.recentCapacityLimitedGpus.get(code)
       const recentlyLimited = limitedAt !== undefined && now - limitedAt < 5 * 60 * 1000
 
@@ -451,9 +708,25 @@ export class ColabManagerHost {
       } else if (balanceCu !== null && balanceCu <= 0 && meta.variant !== 'CPU') {
         availabilityState = 'INSUFFICIENT_QUOTA'
         availabilityNote = 'Compute Units 余额为 0'
-      } else if (recentlyLimited) {
+      } else if (stdRec?.status === 'available' || hmRec?.status === 'available') {
+        availabilityState = 'AVAILABLE'
+        const parts: string[] = []
+        if (stdRec?.status === 'available') {
+          parts.push(`${meta.highMemOnly ? '' : '标准版 '}${formatShortTime(stdRec.checkedAt)} 实测有资源`)
+        }
+        if (hmRec?.status === 'available') {
+          parts.push(`高内存 ${formatShortTime(hmRec.checkedAt)} 实测有资源`)
+        }
+        availabilityNote = `${parts.join('；')}，可直接申请`
+      } else if (stdRec?.status === 'no_capacity' || hmRec?.status === 'no_capacity' || recentlyLimited) {
         availabilityState = 'NO_CAPACITY'
-        availabilityNote = '近期分配被拒或库存紧张，可稍后重试'
+        const sample = hmRec?.status === 'no_capacity' && !stdRec ? hmRec : (stdRec?.status === 'no_capacity' ? stdRec : hmRec)
+        if (sample) {
+          const codeLabel = sample.httpStatus ? ` (HTTP ${sample.httpStatus})` : ''
+          availabilityNote = `${formatShortTime(sample.checkedAt)} 实测无容量${codeLabel}，可稍后重试或改选其他卡`
+        } else {
+          availabilityNote = '近期分配被拒或库存紧张，可稍后重试'
+        }
       } else {
         availabilityState = 'ELIGIBLE'
         availabilityNote = '可申请，实际分配结果以官方为准'
@@ -467,7 +740,7 @@ export class ColabManagerHost {
         variant: meta.variant,
         highMemOnly: meta.highMemOnly,
         eligible: isEligible,
-        inventoryKnown: false,
+        inventoryKnown: Boolean(stdRec || hmRec),
         availabilityState,
         availabilityNote,
         rateCuPerHour,
@@ -476,6 +749,8 @@ export class ColabManagerHost {
         estimatedProvenance: est.provenance,
         activeSessionCount: matching.length,
         connectedByPlugin,
+        probeResult: stdRec,
+        highMemProbeResult: hmRec,
       }
     })
   }
@@ -505,7 +780,7 @@ export class ColabManagerHost {
           ? quota.consumptionRateHourly
           : null
         const { runtimes, activeRuntime } = this.buildRuntimes(raw, account.accountKey ?? null, liveRateTotal)
-        const accelerators = this.buildAccelerators(raw.ccu, quota, runtimes, settings)
+        const accelerators = this.buildAccelerators(raw.ccu, quota, runtimes, settings, account.accountKey ?? null)
 
         const balanceNum = typeof quota.currentBalance === 'number' && Number.isFinite(quota.currentBalance)
           ? quota.currentBalance
@@ -542,6 +817,7 @@ export class ColabManagerHost {
           lowHoursWarning,
           lastError: this.lastError,
           settings,
+          availabilityProbe: this.buildProbeState(account.accountKey ?? null),
         }
         this.lastOverviewCache = result
         return result
@@ -702,6 +978,16 @@ export class ColabManagerHost {
         signal,
       })
       this.recentCapacityLimitedGpus.delete(normalized.accelerator)
+      this.store.setProbeResult(this.activeAccountKey(), {
+        targetKey: makeProbeTargetKey(normalized.accelerator, normalized.highMem),
+        accelerator: normalized.accelerator,
+        highMem: normalized.highMem,
+        status: 'available',
+        checkedAt: new Date().toISOString(),
+        httpStatus: 200,
+        summary: '已成功分配',
+        source: 'allocate_attempt',
+      })
       this.store.markPluginCreated(created.sessionName, created.accelerator)
 
       const overview = await this.getOverview({ forceRefresh: true, signal })
@@ -724,8 +1010,22 @@ export class ColabManagerHost {
       }
     } catch (err) {
       const diag = this.recordError(err, 'runtime_allocation')
-      if (diag.code === 'GPU_ALLOCATION_REFUSED' || diag.code === 'CONNECTION_TIMEOUT') {
+      if (
+        diag.code === 'GPU_ALLOCATION_SERVICE_UNAVAILABLE'
+        || diag.code === 'GPU_ALLOCATION_REFUSED'
+        || diag.code === 'CONNECTION_TIMEOUT'
+      ) {
         this.recentCapacityLimitedGpus.set(normalized.accelerator, Date.now())
+        this.store.setProbeResult(this.activeAccountKey(), {
+          targetKey: makeProbeTargetKey(normalized.accelerator, normalized.highMem),
+          accelerator: normalized.accelerator,
+          highMem: normalized.highMem,
+          status: 'no_capacity',
+          checkedAt: new Date().toISOString(),
+          httpStatus: diag.httpStatus ?? null,
+          summary: diag.httpStatus ? `实测无容量 (HTTP ${diag.httpStatus})` : '实测无容量（分配超时）',
+          source: 'allocate_attempt',
+        })
       }
       this.setRuntimeState('ERROR')
       throw diag
@@ -964,9 +1264,12 @@ export class ColabManagerHost {
     this.lastError = null
     this.lastOverviewCache = null
     this.recentCapacityLimitedGpus.clear()
+    this.stopAvailabilityProbe()
     this.store.clearAccountCache(prevKey)
     this.store.clearDiagnostics()
+    this.cachedAccountKey = null
     this.setRuntimeState('DISCONNECTED')
+    this.syncProbeScheduler()
     const overview = await this.getOverview({ forceRefresh: true, signal })
     return {
       ok: true,
@@ -982,12 +1285,14 @@ export class ColabManagerHost {
   updateSettings(patch: Partial<PluginSettings>): PluginSettings {
     const updated = this.store.updateSettings(patch)
     this.lastOverviewCache = null
+    this.syncProbeScheduler()
     return updated
   }
 
   resetSettings(): PluginSettings {
     const reset = this.store.resetSettings()
     this.lastOverviewCache = null
+    this.syncProbeScheduler()
     return reset
   }
 
@@ -1006,6 +1311,11 @@ export class ColabManagerHost {
   }
 
   dispose(): void {
+    this.disposed = true
+    this.clearProbeTimer()
+    this.probeAbortController?.abort()
+    this.probeAbortController = null
+    this.probeRunning = false
     this.liveProvider.dispose()
     this.mockProvider?.dispose()
     this.busyOps.clear()

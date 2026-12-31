@@ -8,19 +8,41 @@ import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { classifyColabError } from '../shared/errors.js'
 import { redactSensitiveText } from '../shared/privacy.js'
 import type {
   CreateRuntimeInput,
   GpuMetricsSnapshot,
+  GpuProbeRecord,
   MockScenarioId,
   ProviderCapabilities,
 } from '../shared/types.js'
 
 const GPU_ALLOWLIST = new Set(['H100', 'G4', 'A100', 'L4', 'T4'])
 const TPU_ALLOWLIST = new Set(['V6E1', 'V5E1'])
-const HIGH_MEM_ONLY = new Set(['L4', 'V5E1', 'V6E1'])
+export const HIGH_MEM_ONLY = new Set(['H100', 'G4', 'L4', 'V5E1', 'V6E1'])
 const SESSION_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/
 const TARGET_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/
+
+export function makeProbeTargetKey(accelerator: string, highMem: boolean): string {
+  const up = accelerator.trim().toUpperCase()
+  return highMem && !HIGH_MEM_ONLY.has(up) ? `${up}:hm` : up
+}
+
+export function parseProbeTargetKey(rawKey: string): { readonly accelerator: string; readonly highMem: boolean; readonly targetKey: string } | null {
+  const trimmed = rawKey.trim()
+  if (!trimmed) return null
+  const [accPart, shapePart] = trimmed.split(':')
+  const accelerator = (accPart ?? '').trim().toUpperCase()
+  if (!GPU_ALLOWLIST.has(accelerator)) return null
+  const wantHm = (shapePart ?? '').trim().toLowerCase() === 'hm'
+  const highMem = wantHm && !HIGH_MEM_ONLY.has(accelerator)
+  return {
+    accelerator,
+    highMem,
+    targetKey: makeProbeTargetKey(accelerator, highMem),
+  }
+}
 
 export interface RawBridgeAccount {
   authenticated: boolean
@@ -94,6 +116,10 @@ export interface ColabProvider {
     req: NormalizedCreateRequest,
     options: { readonly authProvider: 'oauth2' | 'adc'; readonly signal?: AbortSignal },
   ): Promise<{ readonly sessionName: string; readonly accelerator: string }>
+  probeAcceleratorCapacity(
+    req: NormalizedCreateRequest,
+    options: { readonly authProvider: 'oauth2' | 'adc'; readonly signal?: AbortSignal },
+  ): Promise<GpuProbeRecord>
   terminateRuntime(
     target: string,
     options: { readonly authProvider: 'oauth2' | 'adc'; readonly signal?: AbortSignal },
@@ -525,6 +551,114 @@ export class ColabCliProvider implements ColabProvider {
     return { sessionName: req.sessionName, accelerator: req.accelerator }
   }
 
+  async probeAcceleratorCapacity(
+    req: NormalizedCreateRequest,
+    options: { readonly authProvider: 'oauth2' | 'adc'; readonly signal?: AbortSignal },
+  ): Promise<GpuProbeRecord> {
+    const targetKey = makeProbeTargetKey(req.accelerator, req.highMem)
+    const checkedAt = new Date().toISOString()
+    if (!this.colabBin) {
+      return {
+        targetKey,
+        accelerator: req.accelerator,
+        highMem: req.highMem,
+        status: 'error',
+        checkedAt,
+        httpStatus: null,
+        summary: '未检测到 google-colab-cli',
+        source: 'probe',
+      }
+    }
+
+    const args = ['--auth', options.authProvider, '--no-public-api', 'new', '-s', req.sessionName]
+    if (req.variant === 'GPU') {
+      args.push('--gpu', req.accelerator)
+    } else if (req.variant === 'TPU') {
+      args.push('--tpu', req.accelerator)
+    }
+    if (req.highMem) {
+      args.push('--high-mem')
+    }
+
+    const res = await this.runProcess(
+      this.colabBin,
+      args,
+      50_000,
+      options.signal,
+      {
+        COLAB_CLI_ASSIGN_RETRIES: '0',
+        COLAB_CLI_REQUEST_TIMEOUT: '40',
+      },
+    )
+
+    if (res.code === 0) {
+      // Immediately release the probe VM without propagating abort signal so we never leak a billable runtime.
+      let releaseWarning = ''
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await this.terminateRuntime(req.sessionName, { authProvider: options.authProvider })
+          releaseWarning = ''
+          break
+        } catch (err) {
+          releaseWarning = redactSensitiveText(err instanceof Error ? err.message : String(err))
+        }
+      }
+      if (releaseWarning) {
+        return {
+          targetKey,
+          accelerator: req.accelerator,
+          highMem: req.highMem,
+          status: 'available',
+          checkedAt: new Date().toISOString(),
+          httpStatus: 200,
+          summary: `实测有资源（自动释放探测实例失败，请立即在会话页检查并释放 ${req.sessionName}）`,
+          source: 'probe',
+        }
+      }
+      return {
+        targetKey,
+        accelerator: req.accelerator,
+        highMem: req.highMem,
+        status: 'available',
+        checkedAt: new Date().toISOString(),
+        httpStatus: 200,
+        summary: '实测有资源（探测实例已自动释放）',
+        source: 'probe',
+      }
+    }
+
+    const detail = redactSensitiveText(res.stderr || res.stdout) || `colab new 退出码 ${res.code}`
+    const diag = classifyColabError(detail, { defaultLayer: 'runtime_allocation' })
+    const isNoCapacity =
+      diag.code === 'GPU_ALLOCATION_SERVICE_UNAVAILABLE'
+      || diag.code === 'GPU_ALLOCATION_REFUSED'
+      || diag.code === 'CONNECTION_TIMEOUT'
+
+    if (isNoCapacity) {
+      return {
+        targetKey,
+        accelerator: req.accelerator,
+        highMem: req.highMem,
+        status: 'no_capacity',
+        checkedAt: new Date().toISOString(),
+        httpStatus: diag.httpStatus ?? null,
+        summary: diag.httpStatus ? `实测无容量 (HTTP ${diag.httpStatus})` : '实测无容量（分配超时）',
+        source: 'probe',
+      }
+    }
+
+    return {
+      targetKey,
+      accelerator: req.accelerator,
+      highMem: req.highMem,
+      status: 'error',
+      checkedAt: new Date().toISOString(),
+      httpStatus: diag.httpStatus ?? null,
+      summary: diag.title,
+      source: 'probe',
+    }
+  }
+
   async terminateRuntime(
     target: string,
     options: { readonly authProvider: 'oauth2' | 'adc'; readonly signal?: AbortSignal },
@@ -788,6 +922,70 @@ export class MockColabProvider implements ColabProvider {
     }
     this.sessions.push(created)
     return { sessionName: req.sessionName, accelerator: req.accelerator }
+  }
+
+  async probeAcceleratorCapacity(req: NormalizedCreateRequest): Promise<GpuProbeRecord> {
+    const targetKey = makeProbeTargetKey(req.accelerator, req.highMem)
+    const checkedAt = new Date().toISOString()
+    if (this.scenario === 'allocation_failed') {
+      return {
+        targetKey,
+        accelerator: req.accelerator,
+        highMem: req.highMem,
+        status: 'no_capacity',
+        checkedAt,
+        httpStatus: 412,
+        summary: '实测无容量 (HTTP 412)',
+        source: 'probe',
+      }
+    }
+    if (this.scenario === 'zero_balance') {
+      return {
+        targetKey,
+        accelerator: req.accelerator,
+        highMem: req.highMem,
+        status: 'error',
+        checkedAt,
+        httpStatus: null,
+        summary: 'Compute Units 额度不足',
+        source: 'probe',
+      }
+    }
+    if (this.scenario === 'unsupported_capability') {
+      return {
+        targetKey,
+        accelerator: req.accelerator,
+        highMem: req.highMem,
+        status: 'error',
+        checkedAt,
+        httpStatus: null,
+        summary: '当前 Provider 不支持检测',
+        source: 'probe',
+      }
+    }
+    if (this.scenario === 'network_error') {
+      return {
+        targetKey,
+        accelerator: req.accelerator,
+        highMem: req.highMem,
+        status: 'error',
+        checkedAt,
+        httpStatus: null,
+        summary: '网络连接或 DNS 解析失败',
+        source: 'probe',
+      }
+    }
+    // Simulate allocate + immediate terminate without leaving any session behind.
+    return {
+      targetKey,
+      accelerator: req.accelerator,
+      highMem: req.highMem,
+      status: 'available',
+      checkedAt,
+      httpStatus: 200,
+      summary: '实测有资源（探测实例已自动释放）',
+      source: 'probe',
+    }
   }
 
   async terminateRuntime(target: string): Promise<void> {

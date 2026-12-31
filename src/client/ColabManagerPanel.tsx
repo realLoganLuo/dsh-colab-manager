@@ -24,15 +24,18 @@ import {
   apiConnectRuntime,
   apiCreateRuntime,
   apiDisconnectRuntime,
+  apiGetAvailabilityStatus,
   apiGetMetrics,
   apiGetOverview,
   apiGetSessions,
   apiGetSettings,
+  apiProbeAvailability,
   apiReconnectRuntime,
   apiResetSettings,
   apiRestartKernel,
   apiSignOut,
   apiStartLogin,
+  apiStopAvailabilityProbe,
   apiSwitchGpu,
   apiTerminateRuntime,
   apiUpdateSettings,
@@ -135,6 +138,8 @@ export function ColabManagerPanel(props: {
 
   const abortRef = useRef<AbortController | null>(null)
   const mutationAbortRef = useRef<AbortController | null>(null)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const wasProbingRef = useRef(false)
   const seqRef = useRef<Record<PanelTab, number>>({ overview: 0, sessions: 0, settings: 0 })
 
   const openUrl = useCallback(
@@ -239,6 +244,40 @@ export function ColabManagerPanel(props: {
     return () => clearInterval(timer)
   }, [isTabVisible, refreshIntervalSec, activeTab, loadTab])
 
+  // Lightweight polling ONLY while an availability probe loop is actively running and tab is visible.
+  const isProbing = Boolean(overviewState.data?.availabilityProbe?.running)
+  useEffect(() => {
+    if (!isProbing || !isTabVisible) {
+      if (wasProbingRef.current && !isProbing) {
+        wasProbingRef.current = false
+        void loadTab('overview', true)
+      }
+      return
+    }
+    wasProbingRef.current = true
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void apiGetAvailabilityStatus()
+        .then((res) => {
+          setOverviewState((prev) => {
+            if (!prev.data) return prev
+            return {
+              ...prev,
+              data: {
+                ...prev.data,
+                availabilityProbe: res.state,
+                accelerators: res.accelerators.length > 0 ? res.accelerators : prev.data.accelerators,
+              },
+            }
+          })
+        })
+        .catch(() => {
+          // Non-fatal polling error
+        })
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [isProbing, isTabVisible, loadTab])
+
   const applyActionOverview = useCallback(
     (overview: OverviewResponse, message: string, warning?: string) => {
       setOverviewState({ loading: false, error: null, errorMessage: null, data: overview })
@@ -267,9 +306,21 @@ export function ColabManagerPanel(props: {
         void loadTab(activeTab, true)
       } else if (err instanceof ColabClientError && err.diagnostic) {
         setActionDiagnostic(err.diagnostic)
+        const isNoCapacity =
+          err.diagnostic.code === 'GPU_ALLOCATION_SERVICE_UNAVAILABLE'
+          || err.diagnostic.code === 'GPU_ALLOCATION_REFUSED'
+        setBanner({
+          kind: isNoCapacity ? 'warn' : 'error',
+          text: err.diagnostic.title,
+        })
+        bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+        if (err.diagnostic.layer === 'runtime_allocation') {
+          void loadTab('overview', true)
+        }
       } else {
         const msg = err instanceof Error ? err.message : String(err)
         setBanner({ kind: 'error', text: msg })
+        bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
       }
       setModal(null)
     } finally {
@@ -400,7 +451,7 @@ export function ColabManagerPanel(props: {
       </div>
 
       {/* Scrollable Body */}
-      <div className="dcm-body">
+      <div className="dcm-body" ref={bodyRef}>
         {banner && (
           <div className={`dcm-banner dcm-banner-${banner.kind}`} data-testid="action-banner">
             <span>{banner.text}</span>
@@ -486,6 +537,29 @@ export function ColabManagerPanel(props: {
                   const res = await apiRestartKernel(sessionName, signal)
                   applyActionOverview(res.overview, res.message)
                 })
+              }
+              onProbeAvailability={(targets) =>
+                void apiProbeAvailability(targets)
+                  .then((res) => {
+                    setOverviewState((prev) => prev.data ? { ...prev, data: { ...prev.data, availabilityProbe: res.state } } : prev)
+                    setBanner({
+                      kind: res.started ? 'info' : 'warn',
+                      text: res.started
+                        ? `已开始检测 GPU 可用性（目标：${(targets && targets.length > 0 ? targets : overviewState.data?.settings.availabilityProbe.targets ?? []).join(' / ')}），请稍候…`
+                        : '已有可用性检测任务正在运行中',
+                    })
+                  })
+                  .catch((err) => {
+                    setBanner({ kind: 'error', text: err instanceof Error ? err.message : String(err) })
+                  })
+              }
+              onStopProbe={() =>
+                void apiStopAvailabilityProbe()
+                  .then((res) => {
+                    setOverviewState((prev) => prev.data ? { ...prev, data: { ...prev.data, availabilityProbe: res.state } } : prev)
+                    setBanner({ kind: 'info', text: '已停止可用性检测' })
+                  })
+                  .catch(() => {})
               }
             />
           ) : null
@@ -588,14 +662,13 @@ export function ColabManagerPanel(props: {
           busy={mutationBusy}
           t={t}
           onCancel={cancelModal}
-          onConfirm={(sessionName) => {
+          onConfirm={() => {
             const { accelerator, highMem } = modal
             void runMutation(async (signal) => {
               const res = await apiCreateRuntime({
                 accelerator: accelerator.code,
                 variant: accelerator.variant,
                 highMem,
-                sessionName: sessionName || undefined,
                 confirmedCost: true,
               }, signal)
               setModal(null)
